@@ -13,7 +13,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.List;
+import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -26,12 +26,6 @@ import java.util.concurrent.Executors;
  *  - 2-level cache: memory LRU + persistent PNG files in filesDir (survives relaunch).
  *  - Tag check prevents wrong images on recycled RecyclerView tiles.
  *
- * Caching behaviour:
- *  - load()        : lazy load for a visible tile (memory -> disk -> network).
- *  - prefetchAll() : after first launch, download every logo to disk ONCE in the
- *                    background, so future launches render instantly from disk.
- *                    It decodes one small bitmap at a time and recycles it, so it
- *                    never inflates memory.
  */
 public final class LogoLoader {
 
@@ -48,17 +42,15 @@ public final class LogoLoader {
 
     // Small pool for on-demand (visible) loads while scrolling.
     private final ExecutorService pool = Executors.newFixedThreadPool(2);
-    // Single dedicated thread for the one-time bulk prefetch (gentle on memory + network).
-    private final ExecutorService prefetchPool = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final LruCache<String, Bitmap> mem;
     private final File diskDir;
 
-    private volatile boolean prefetchStarted = false;
+    private final HashSet<String> missing = new HashSet<>();
 
     private LogoLoader(Context ctx) {
         // Cap the in-memory cache modestly (1/12 of heap) so it can't dominate the heap.
-        int cacheKb = (int) Math.max(2048, Runtime.getRuntime().maxMemory() / 1024 / 12);
+        int cacheKb = (int) Math.min(4096, Runtime.getRuntime().maxMemory() / 1024 / 12);
         mem = new LruCache<String, Bitmap>(cacheKb) {
             @Override
             protected int sizeOf(String key, Bitmap value) {
@@ -71,19 +63,15 @@ public final class LogoLoader {
         diskDir = dir;
     }
 
-    /** True if this logo's PNG is already saved on disk. */
-    public boolean isCachedOnDisk(String url) {
-        if (url == null || url.isEmpty()) return false;
-        return diskFile(url).exists();
-    }
-
     /**
      * Loads the logo for url into target. Sets the tag so a recycled view
      * that has since been rebound to another channel won't get a stale image.
      */
-    public void load(String url, ImageView target) {
+    public void load(String url, ImageView target, Runnable showNumber, Runnable showLogo) {
+        if (url != null && url.equals(target.getTag())) return;
         target.setTag(url);
-        if (url == null || url.isEmpty()) {
+        showNumber.run();
+        if (url == null || url.isEmpty() || missing.contains(url)) {
             target.setImageDrawable(null);
             return;
         }
@@ -91,6 +79,7 @@ public final class LogoLoader {
         Bitmap cached = mem.get(url);
         if (cached != null) {
             target.setImageBitmap(cached);
+            showLogo.run();
             return;
         }
 
@@ -103,7 +92,7 @@ public final class LogoLoader {
                     bmp = fromNetwork(url);
                     if (bmp != null) toDisk(url, bmp);
                 }
-                if (bmp == null) return;
+                if (bmp == null) { ui.post(() -> missing.add(url)); return; }
 
                 final Bitmap result = bmp;
                 try {
@@ -113,45 +102,11 @@ public final class LogoLoader {
                 ui.post(() -> {
                     if (url.equals(target.getTag())) {
                         target.setImageBitmap(result);
+                        showLogo.run();
                     }
                 });
             } catch (Throwable t) {
                 // OutOfMemoryError or anything else: drop the logo silently, keep the app alive.
-            }
-        });
-    }
-
-    /**
-     * One-time background warm-up: ensures every channel logo is saved to disk.
-     * Safe to call on every launch; it only downloads logos not already cached,
-     * and runs once per process. Decodes one image at a time and recycles it,
-     * so peak memory stays tiny even for hundreds of logos.
-     */
-    public void prefetchAll(final List<Channel> channels) {
-        if (prefetchStarted || channels == null || channels.isEmpty()) return;
-        prefetchStarted = true;
-
-        // Snapshot the URLs so the list can't change under us.
-        final String[] urls = new String[channels.size()];
-        for (int i = 0; i < channels.size(); i++) {
-            urls[i] = channels.get(i).logo;
-        }
-
-        prefetchPool.execute(() -> {
-            for (String url : urls) {
-                if (url == null || url.isEmpty()) continue;
-                if (isCachedOnDisk(url)) continue; // already have it
-                try {
-                    Bitmap bmp = fromNetwork(url);
-                    if (bmp != null) {
-                        toDisk(url, bmp);
-                        bmp.recycle(); // free immediately; prefetch only needs the disk copy
-                    }
-                    // Tiny pause keeps the weak box's network + CPU breathing room.
-                    Thread.sleep(40);
-                } catch (Throwable t) {
-                    // Ignore individual failures; keep warming the rest.
-                }
             }
         });
     }

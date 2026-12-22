@@ -5,8 +5,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * A selectable playlist source shown in the dropdown.
- *  - name      : label in the dropdown
+ * One input to the combined channel list. A null URL means local only.
+ *  - name      : source label
  *  - url       : where to fetch the latest list
  *  - cacheFile : per-source persistent cache filename
  *  - assetFile : bundled seed (instant first launch), or null if none
@@ -25,13 +25,14 @@ public final class PlaylistSource {
         this.assetFile = assetFile;
     }
 
-    /** The fixed built-in sources. "Source 1" is the default (index 0). */
+    /** The fixed built-in sources. */
     public static List<PlaylistSource> builtIn() {
         return Arrays.asList(
             new PlaylistSource(
                 "Source 1",
-                "https://raw.githubusercontent.com/imShakil/tvlink/main/iptv.m3u8",
-                "cache_bangla.m3u8",
+                "https://iptv-org.github.io/iptv/countries/bd.m3u",
+                "cache_bd.m3u8", null),
+            new PlaylistSource("বাংলা", null, "cache_bangla.m3u8",
                 "iptv.m3u8"),
             new PlaylistSource(
                 "Source 2",

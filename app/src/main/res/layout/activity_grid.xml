@@ -1,132 +1,50 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@drawable/screen_bg"
-    android:paddingStart="20dp"
-    android:paddingEnd="20dp"
-    android:paddingTop="16dp"
-    android:paddingBottom="12dp">
-
-    <!-- Header row: brand (left) + search + source dropdown (right) -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingBottom="12dp">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/brand_title"
-            android:fontFamily="@font/bangla"
-            android:textColor="@color/accent"
-            android:textSize="26sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.02"
-            android:shadowColor="@color/accent"
-            android:shadowDx="0"
-            android:shadowDy="0"
-            android:shadowRadius="16"
-            android:paddingEnd="20dp" />
-
-        <!-- Search field (scoped to the active source) -->
-        <EditText
-            android:id="@+id/searchBox"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:maxWidth="420dp"
-            android:background="@drawable/search_bg"
-            android:hint="Search channels..."
-            android:textColorHint="@color/header_text"
-            android:textColor="@color/text_focused"
-            android:textSize="15sp"
-            android:singleLine="true"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp"
-            android:drawableStart="@android:drawable/ic_menu_search"
-            android:drawablePadding="10dp"
-            android:focusable="true" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Source"
-            android:textColor="@color/header_text"
-            android:textSize="12sp"
-            android:paddingStart="16dp"
-            android:paddingEnd="8dp" />
-
-        <Spinner
-            android:id="@+id/sourceSpinner"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="140dp"
-            android:background="@drawable/chip_bg"
-            android:focusable="true"
-            android:popupBackground="@color/list_bg" />
-
-        <!-- Add / manage custom sources -->
-        <ImageView
-            android:id="@+id/addSourceButton"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="10dp"
-            android:padding="10dp"
-            android:src="@android:drawable/ic_input_add"
-            android:background="@drawable/chip_bg"
-            android:focusable="true"
-            android:clickable="true"
-            android:contentDescription="Add source" />
-
-        <!-- Favourites toggle button (star). Shows the saved-favourites view. -->
-        <ImageView
-            android:id="@+id/favButton"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="10dp"
-            android:padding="9dp"
-            android:src="@drawable/ic_star_gold"
-            android:background="@drawable/chip_bg"
-            android:focusable="true"
-            android:clickable="true"
-            android:contentDescription="Favourites" />
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#0C1320" android:orientation="horizontal"
+    android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="5dp"
+    android:paddingBottom="5dp">
+    <LinearLayout android:id="@+id/categoryBar"
+        android:layout_width="104dp" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingEnd="6dp" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
+            android:gravity="center_vertical" android:orientation="horizontal"
+            android:paddingStart="6dp" android:paddingEnd="4dp">
+            <androidx.appcompat.widget.AppCompatTextView android:id="@+id/summary" android:layout_width="0dp"
+                android:layout_weight="1" android:layout_height="wrap_content"
+                android:maxLines="1" android:ellipsize="end" app:autoSizeTextType="uniform"
+                app:autoSizeMinTextSize="13sp" app:autoSizeMaxTextSize="16sp" app:autoSizeStepGranularity="1sp"
+                android:textSize="16sp" android:textColor="#C4D1E4"/>
+            <FrameLayout android:layout_width="188dp" android:layout_height="42dp"
+                android:layout_marginStart="6dp" android:layout_marginEnd="8dp">
+                <EditText android:id="@+id/search" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:background="@drawable/search_bg"
+                    android:drawableStart="@drawable/ic_search" android:drawablePadding="7dp"
+                    android:paddingStart="12dp" android:paddingEnd="36dp" android:gravity="center_vertical"
+                    android:inputType="textFilter" android:singleLine="true"
+                    android:imeOptions="actionSearch|flagNoExtractUi" android:hint="চ্যানেল খুঁজুন"
+                    android:textSize="16sp" android:textColor="#FFFFFF" android:textColorHint="#C4D1E4"/>
+                <TextView android:id="@+id/clearSearch" android:layout_gravity="end"
+                    android:layout_width="38dp" android:layout_height="match_parent"
+                    android:gravity="center" android:text="×" android:textSize="24sp"
+                    android:textColor="#FFFFFF" android:contentDescription="খোঁজা বন্ধ করুন"
+                    android:focusable="true" android:background="@drawable/chip_bg" android:visibility="gone"/>
+            </FrameLayout>
+            <TextView android:id="@+id/more" android:layout_width="82dp"
+                android:layout_height="42dp" android:focusable="true" android:gravity="center"
+                android:background="@drawable/chip_bg" android:text="আরও  ⋯"
+                android:textSize="17sp" android:textColor="#FFFFFF"/>
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+            <androidx.recyclerview.widget.RecyclerView android:id="@+id/grid"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:scrollbars="vertical"/>
+            <TextView android:id="@+id/statusText" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_gravity="center"
+                android:gravity="center" android:padding="12dp" android:textSize="19sp"
+                android:textColor="#DEE7F7" />
+        </FrameLayout>
     </LinearLayout>
-
-    <!-- Category bar (horizontal, scrollable via D-pad) -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/categoryBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingBottom="12dp"
-        android:clipToPadding="false"
-        android:focusable="true"
-        android:descendantFocusability="afterDescendants" />
-
-    <!-- Channel grid -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/grid"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:focusable="true"
-        android:descendantFocusability="afterDescendants" />
-
-    <TextView
-        android:id="@+id/statusText"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:textColor="@color/text_focused"
-        android:textSize="18sp"
-        android:text="Loading channels..." />
 </LinearLayout>

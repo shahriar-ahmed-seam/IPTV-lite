@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * User-added playlist sources, persisted on the device. Each is a name + URL the
  * user imports (e.g. their own GitHub playlist). They behave exactly like the
- * built-in sources: cached, auto-updated, selectable from the dropdown.
+ * built-in sources: cached, auto-updated.
  *
  * Stored as lines "name\u0001url" in SharedPreferences (order preserved).
  */
@@ -68,7 +68,7 @@ public final class CustomSources {
         if (name == null) name = "";
         name = name.trim().replace(SEP, " ").replace("\n", " ");
         url = url == null ? "" : url.trim();
-        if (name.isEmpty()) name = "My Source";
+        if (name.isEmpty()) name = "আমার তালিকা";
         if (url.isEmpty() || exists(url)) return;
         entries.add(new String[]{ name, url });
         persist();

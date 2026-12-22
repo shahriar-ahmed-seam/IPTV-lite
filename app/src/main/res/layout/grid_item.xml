@@ -1,60 +1,24 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- One grid tile: logo + name + number, with a favourite star overlay in the corner. -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/tileRoot"
-    android:layout_width="match_parent"
-    android:layout_height="140dp"
-    android:layout_margin="7dp"
-    android:background="@drawable/tile_bg"
-    android:focusable="true"
-    android:clickable="true">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:gravity="center"
-        android:padding="10dp">
-
-        <ImageView
-            android:id="@+id/tileLogo"
-            android:layout_width="58dp"
-            android:layout_height="58dp"
-            android:layout_marginBottom="8dp"
-            android:scaleType="fitCenter"
-            android:contentDescription="@null" />
-
-        <TextView
-            android:id="@+id/tileName"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:textColor="@color/text_focused"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:maxLines="2"
-            android:ellipsize="end" />
-
-        <TextView
-            android:id="@+id/tileNumber"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:textColor="@color/header_text"
-            android:textSize="11sp" />
-    </LinearLayout>
-
-    <!-- Favourite star, top-right corner. Not D-pad focusable (keeps tile navigation
-         clean); toggled via long-press on the tile, and tappable directly. -->
-    <ImageView
-        android:id="@+id/tileStar"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:layout_gravity="top|end"
-        android:padding="4dp"
-        android:src="@drawable/ic_star_gray"
-        android:background="@drawable/star_focus_bg"
-        android:focusable="false"
-        android:clickable="true"
-        android:contentDescription="Favourite" />
-</FrameLayout>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="112dp"
+    android:layout_margin="4dp" android:orientation="vertical" android:gravity="center"
+    android:background="@drawable/tile_bg" android:focusable="true" android:clickable="true">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="54dp">
+        <TextView android:id="@+id/tileNumber" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="12dp"
+            android:layout_marginTop="8dp" android:textColor="#A7C5DA" android:textSize="16sp"/>
+        <TextView android:id="@+id/fallback" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="bottom|center_horizontal"
+            android:textSize="27sp" android:textColor="#76E5CE" android:textStyle="bold"/>
+        <ImageView android:id="@+id/tileLogo" android:layout_width="56dp"
+            android:layout_height="46dp" android:layout_gravity="bottom|center_horizontal"
+            android:scaleType="fitCenter" android:contentDescription="@null"/>
+        <ImageView android:id="@+id/tileStar" android:layout_width="44dp"
+            android:layout_height="44dp" android:layout_gravity="top|end" android:padding="10dp"
+            android:src="@drawable/ic_star_gray" android:focusable="false"
+            android:clickable="true" android:contentDescription="পছন্দের তালিকা"/>
+    </FrameLayout>
+    <TextView android:id="@+id/tileName" android:layout_width="match_parent"
+        android:layout_height="56dp" android:gravity="center" android:paddingStart="6dp"
+        android:paddingEnd="6dp" android:textColor="#FFFFFF" android:textSize="18sp"
+        android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+</LinearLayout>

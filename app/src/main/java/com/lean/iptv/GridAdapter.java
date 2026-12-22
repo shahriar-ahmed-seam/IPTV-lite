@@ -30,6 +30,14 @@ public class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
 
     public GridAdapter(OnTileClick listener) {
         this.listener = listener;
+        setHasStableIds(true);
+    }
+
+    @Override public long getItemId(int position) {
+        String url = data.get(position).url;
+        long id = 17;
+        for (int i = 0; i < url.length(); i++) id = id * 37 + url.charAt(i);
+        return id;
     }
 
     public void setStarListener(OnStarClick l) {
@@ -57,9 +65,10 @@ public class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
     @Override
     public void onBindViewHolder(@NonNull VH h, int position) {
         Channel c = data.get(position);
-        h.number.setText("#" + (position + 1));
-        h.name.setText(c.name);
-        LogoLoader.get(h.itemView.getContext()).load(c.logo, h.logo);
+        h.fallback.setText(Guide.digits(position + 1));
+        h.number.setText(Guide.digits(position + 1));
+        h.name.setText(c.title);
+        LogoLoader.get(h.itemView.getContext()).load(c.logo, h.logo, () -> h.logoVisible(false), () -> h.logoVisible(true));
 
         boolean fav = favorites != null && favorites.isFavorite(c.url);
         h.star.setImageResource(fav ? R.drawable.ic_star_gold : R.drawable.ic_star_gray);
@@ -102,12 +111,20 @@ public class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
         final ImageView logo;
         final ImageView star;
         final TextView number;
+        final TextView fallback;
         final TextView name;
+        void logoVisible(boolean visible) {
+            fallback.setVisibility(visible ? View.GONE : View.VISIBLE);
+            number.setVisibility(visible ? View.VISIBLE : View.GONE);
+            logo.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+
         VH(View v) {
             super(v);
             logo = v.findViewById(R.id.tileLogo);
             star = v.findViewById(R.id.tileStar);
             number = v.findViewById(R.id.tileNumber);
+            fallback = v.findViewById(R.id.fallback);
             name = v.findViewById(R.id.tileName);
         }
     }

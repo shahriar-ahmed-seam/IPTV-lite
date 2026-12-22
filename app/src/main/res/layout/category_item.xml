@@ -1,15 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
-    android:layout_marginEnd="10dp"
-    android:background="@drawable/chip_bg"
-    android:focusable="true"
-    android:clickable="true"
-    android:paddingTop="9dp"
-    android:paddingBottom="9dp"
-    android:paddingStart="20dp"
-    android:paddingEnd="20dp"
-    android:textColor="@color/text_normal"
-    android:textSize="14sp"
-    android:singleLine="true" />
+<androidx.appcompat.widget.AppCompatTextView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    android:layout_marginTop="2dp" android:layout_marginBottom="2dp"
+    android:background="@drawable/chip_bg" android:focusable="true" android:clickable="true"
+    android:gravity="center" android:includeFontPadding="false" android:textColor="#FFFFFF"
+    android:maxLines="1" app:autoSizeTextType="uniform" app:autoSizeMinTextSize="12sp"
+    app:autoSizeMaxTextSize="17sp" app:autoSizeStepGranularity="1sp" />

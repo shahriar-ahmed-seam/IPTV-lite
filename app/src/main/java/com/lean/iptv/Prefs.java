@@ -21,7 +21,7 @@ public final class Prefs {
     }
 
     public static String lastCategory(Context ctx) {
-        return sp(ctx).getString(KEY_CATEGORY, ChannelRepository.ALL);
+        return sp(ctx).getString(KEY_CATEGORY, Guide.ALL);
     }
 
     public static String lastUrl(Context ctx) {

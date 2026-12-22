@@ -17,6 +17,7 @@ import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 
@@ -48,6 +49,10 @@ public class PlayerActivity extends AppCompatActivity {
     private List<Channel> channels;
     private String category;
     private int index;
+    private Channel current;
+    private boolean failed;
+    private final java.util.ArrayDeque<Channel> alternatives = new java.util.ArrayDeque<>();
+    private final ChannelRepository repo = ChannelRepository.get();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final StringBuilder numberBuffer = new StringBuilder();
@@ -68,11 +73,12 @@ public class PlayerActivity extends AppCompatActivity {
         numberEntry = findViewById(R.id.numberEntry);
         playerStatus = findViewById(R.id.playerStatus);
 
+        playerStatus.setOnClickListener(v -> { if (failed) playCurrent(); });
         category = getIntent().getStringExtra(EXTRA_CATEGORY);
-        if (category == null) category = ChannelRepository.ALL;
+        if (category == null) category = Guide.ALL;
         index = getIntent().getIntExtra(EXTRA_INDEX, 0);
 
-        channels = ChannelRepository.get().getChannels(category);
+        channels = ChannelRepository.get().playing;
         if (channels.isEmpty()) {
             finish();
             return;
@@ -83,6 +89,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (channels.isEmpty()) return;
         initPlayer();
         playCurrent();
     }
@@ -90,6 +97,10 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        ui.removeCallbacksAndMessages(null);
+        numberBuffer.setLength(0);
+        numberEntry.setText("");
+        numberEntry.setVisibility(View.GONE);
         releasePlayer();
     }
 
@@ -101,9 +112,14 @@ public class PlayerActivity extends AppCompatActivity {
                 .setConnectTimeoutMs(TIMEOUT_MS)
                 .setReadTimeoutMs(TIMEOUT_MS)
                 .setAllowCrossProtocolRedirects(true)
-                .setUserAgent("Mozilla/5.0 (Linux; Android 7.1; TV) ExoPlayer");
+                .setUserAgent(StreamProbe.AGENT);
 
+        DefaultLoadControl buffer = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(6000, 18000, 1500, 3000)
+                .setTargetBufferBytes(12 * 1024 * 1024)
+                .build();
         player = new ExoPlayer.Builder(this)
+                .setLoadControl(buffer)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
                 .build();
         playerView.setPlayer(player);
@@ -111,31 +127,51 @@ public class PlayerActivity extends AppCompatActivity {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                playerStatus.setVisibility(View.VISIBLE);
-                playerStatus.setText("Channel unavailable. Press UP/DOWN for another.");
+                unavailable();
             }
 
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     playerStatus.setVisibility(View.GONE);
+                    repo.success(current);
+                } else if (state == Player.STATE_ENDED) {
+                    unavailable();
                 } else if (state == Player.STATE_BUFFERING) {
                     playerStatus.setVisibility(View.VISIBLE);
-                    playerStatus.setText("Buffering...");
+                    playerStatus.setText("অপেক্ষা করুন…");
                 }
             }
         });
     }
 
-    private void playCurrent() {
-        Channel c = channels.get(index);
+    private void unavailable() {
+        repo.failed(current);
+        if (!alternatives.isEmpty()) {
+            play(alternatives.removeFirst());
+            return;
+        }
+        failed = true;
         playerStatus.setVisibility(View.VISIBLE);
-        playerStatus.setText("Opening " + c.name + "...");
+        playerStatus.setText("চ্যানেলটি এখন চলছে না। আবার চেষ্টা করতে এখানে বা OK চাপুন।");
+    }
+
+    private void playCurrent() {
+        Channel selected = channels.get(index);
+        alternatives.clear();
+        alternatives.addAll(repo.backups(selected));
+        play(selected);
+    }
+
+    private void play(Channel c) {
+        failed = false;
+        current = c;
+        playerStatus.setVisibility(View.VISIBLE);
+        playerStatus.setText(c.title + " চালু হচ্ছে…");
         player.setMediaItem(MediaItem.fromUri(c.url));
         player.prepare();
         player.setPlayWhenReady(true);
-
-        showBanner((index + 1) + ".  " + c.name);
+        showBanner(Guide.digits(index + 1) + ".  " + c.title);
         Prefs.saveLast(this, category, c.url);
     }
 
@@ -169,13 +205,14 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void onDigit(int digit) {
         numberBuffer.append(digit);
-        numberEntry.setText(numberBuffer.toString());
+        numberEntry.append(Guide.digits(digit));
         numberEntry.setVisibility(View.VISIBLE);
         ui.removeCallbacks(commitNumber);
         ui.postDelayed(commitNumber, NUMBER_COMMIT_MS);
     }
 
     private void commitNumberJump() {
+        numberEntry.setText("");
         numberEntry.setVisibility(View.GONE);
         if (numberBuffer.length() == 0) return;
         int num;
@@ -190,7 +227,7 @@ public class PlayerActivity extends AppCompatActivity {
             index = num - 1;
             playCurrent();
         } else {
-            showBanner("No channel " + num);
+            showBanner(Guide.digits(num) + " নম্বরে চ্যানেল নেই");
         }
     }
 
@@ -210,7 +247,8 @@ public class PlayerActivity extends AppCompatActivity {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 // Re-show the channel banner on OK.
-                showBanner((index + 1) + ".  " + channels.get(index).name);
+                if (failed) playCurrent();
+                else showBanner(Guide.digits(index + 1) + ".  " + current.title);
                 return true;
             default:
                 if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {

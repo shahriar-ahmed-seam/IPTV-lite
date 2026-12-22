@@ -1,45 +1,27 @@
 # Tarango - Ultra-Lightweight IPTV for Android TV and Desktop
 
-Tarango is an ultra-lightweight, high-performance IPTV player built for low-specification Android TV boxes and modern desktop workstations (Linux and Windows). 
-
-The primary design goal is rock-solid stability on legacy hardware (such as Amlogic S905/S912, Rockchip, and Allwinner chipsets running Android 5.0 to Android 7.1 with 1 GB RAM or less) where modern streaming applications fail due to memory bloat, heavy WebViews, and Google Play Services dependencies. Tarango bypasses these bottlenecks entirely, streaming directly through native hardware decoders with minimal memory footprint.
-
-In addition to Android TV, Tarango provides a dedicated desktop application with full window controls, keyboard shortcuts, and a resizable floating Picture-in-Picture (PiP) pop-up window for multitasking.
-
----
+তরঙ্গ (Tarango) is a lightweight IPTV player for Android TV boxes and Android phones. The Bangla interface puts Bangla channels first and supports touch and D-pad navigation.
 
 ## Downloads
 
-Download pre-built binaries directly from the GitHub Releases page:
+- [Android TV and phone APK](https://github.com/shahriar-ahmed-seam/IPTV-lite/releases/latest/download/tarango-android-tv.apk) · Android 5.0+ (API 21)
+- [Desktop downloads for Linux and Windows](https://github.com/shahriar-ahmed-seam/IPTV-lite/releases/tag/v1.3.0)
 
-1. **Android TV APK (Primary Target)**
-   - `tarango-android-tv.apk`: Universal APK compatible with Android 5.0+ (API level 21 through 35).
-   - Designed for low-spec TV boxes, smart TVs, TV sticks, and mobile devices.
+## Screenshots
 
-2. **Linux Desktop**
-   - `Tarango-*.AppImage`: Self-contained portable executable for all modern Linux distributions.
-   - `tarango-desktop_*_amd64.deb`: Debian, Ubuntu, and Linux Mint native package.
+| Channel guide | Live playback |
+|---|---|
+| ![Bangla channel guide with search and all categories visible](docs/screenshots/android-guide.png) | ![Fullscreen live channel on Android](docs/screenshots/android-playback.png) |
 
-3. **Windows Desktop**
-   - `Tarango Setup *.exe`: 64-bit installer with desktop and start menu shortcuts.
+## Android features
 
----
+- **Easy browsing** — All ten categories fit in the sidebar. Search by Bangla or English channel name, and save favorites with the star or a long press on OK.
+- **One channel guide** — Built-in and custom playlists are merged, with Bangla stations shown first. The app samples streams in the background, remembers successful checks for one hour, and can try a verified backup when playback fails.
+- **TV remote controls** — Use OK to open a channel, Up or Down to switch during playback, number keys to jump, and Back to return.
+- **Lightweight playback** — Hardware decoding through Media3, on-demand logos, and screen-awake while watching.
+- **Wi-Fi and mobile data** — Both connections work. Individual channels depend on the carrier’s access to the stream, and video counts toward the mobile data plan.
 
-## Features
-
-### Android TV Application
-- **Hardware-Accelerated Playback**: Built on AndroidX Media3 ExoPlayer with direct HLS (.m3u8) and DASH (.mpd) support.
-- **TV Remote Navigation**: Intuitive grid layout fully controllable using only a standard D-pad TV remote.
-- **Quick Channel Zapping**: Switch channels instantly using Up and Down remote keys while playing fullscreen.
-- **Number-Key Channel Jump**: Direct channel number dialing with on-screen confirmation banner.
-- **Multiple Playlist Sources**:
-  - Bangladeshi Channels (Default)
-  - Sports & International Channels
-  - My List (Repository-managed custom M3U playlist)
-  - Custom URLs added directly inside the application
-- **Auto-Update Mechanism**: Playlists refresh on startup in the background; changes take effect without reinstalling.
-- **Zero-Dependency Asset Cache**: Fast disk-cached logo loader engineered with strict memory bounds to prevent Out-Of-Memory (OOM) crashes on 1 GB RAM devices.
-- **Screen Wake Lock**: Prevents low-spec devices and mobile phones from going into sleep mode during playback.
+Under **আরও**, you can refresh verification, try unverified links, or manage custom playlists.
 
 ### Desktop Application (Linux & Windows)
 - **Picture-in-Picture Pop-Up Viewer**:
@@ -180,14 +162,15 @@ Whenever a release tag is pushed (e.g. `v1.3.0`) or triggered manually via workf
 app/                      Android application module (lean, no WebView)
   src/main/java/com/lean/iptv/
     SplashActivity.java    Branded splash, routes to grid
-    GridActivity.java      Source dropdown, category bar, channel grid
+    GridActivity.java      Bangla category sidebar and channel grid
     PlayerActivity.java    Fullscreen ExoPlayer with zapping and number-jump
-    ChannelRepository.java Multi-source cache-first loading and auto-update
-    PlaylistSource.java    Selectable playlist source definitions
+    ChannelRepository.java Combined guide, verification queue and cache
+    StreamProbe.java       Manifest parsing and media sampling
+    Guide.java             Bangla station names and categories
+    PlaylistSource.java    Combined playlist inputs
     M3UParser.java         M3U/M3U8 parser
     GridAdapter.java       Channel tile adapter
-    CategoryAdapter.java   Category chip adapter
-    LogoLoader.java        Memory-safe disk cache and prefetch loader
+    LogoLoader.java        On-demand logo loading and disk cache
     Prefs.java             Persistent preferences
     App.java               Application-level exception net
   src/main/assets/         Bundled fallback playlists

@@ -6,11 +6,12 @@ android {
 
     defaultConfig {
         applicationId "com.lean.iptv"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // Android 7.1 (S912 TX9 Pro) and up. 21 = Android 5.0 for max compatibility.
         minSdk 21
         targetSdk 35
-        versionCode 3
-        versionName "1.2"
+        versionCode 5
+        versionName "1.3.1"
     }
 
     signingConfigs {
@@ -25,6 +26,7 @@ android {
     }
 
     buildTypes {
+        debug { applicationIdSuffix ".debug" }
         release {
             // Keep it simple: no shrinking so the build is predictable on weak toolchains.
             minifyEnabled false
@@ -50,6 +52,8 @@ android {
 }
 
 dependencies {
+    androidTestImplementation 'androidx.test:runner:1.5.0'
+    androidTestImplementation 'junit:junit:4.13.2'
     // Media3 ExoPlayer - hardware video decoding (HLS + DASH support)
     implementation 'androidx.media3:media3-exoplayer:1.1.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.1.1'
