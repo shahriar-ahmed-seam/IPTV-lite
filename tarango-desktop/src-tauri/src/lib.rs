@@ -33,7 +33,7 @@ struct PipSession {
 struct AppState {
     local_repo: Arc<ChannelRepository>,
     global_repo: Arc<ChannelRepository>,
-    proxy_port: u16,
+    proxy: LocalProxy,
     runtime: tokio::runtime::Handle,
     pip_session: Mutex<Option<PipSession>>,
     main_playing: Mutex<bool>,
@@ -80,9 +80,11 @@ struct PipBootstrapPayload {
 #[tauri::command]
 fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
     let channels = state.local_repo.visible(guide::ALL, "", false);
+    let logos: Vec<String> = channels.iter().filter_map(|c| c.logo.clone()).collect();
+    state.proxy.prefetch_logos(&state.runtime, logos);
     let status = state.local_repo.status();
     BootstrapPayload {
-        proxy_port: state.proxy_port,
+        proxy_port: state.proxy.port,
         tabs: guide::TABS.to_vec(),
         global_tabs: guide::GLOBAL_TABS.to_vec(),
         channels,
@@ -99,8 +101,11 @@ fn get_visible(
     global: bool,
 ) -> VisiblePayload {
     let repo = state.repo_for(global);
+    let channels = repo.visible(&tab, &query, recovery);
+    let logos: Vec<String> = channels.iter().filter_map(|c| c.logo.clone()).collect();
+    state.proxy.prefetch_logos(&state.runtime, logos);
     VisiblePayload {
-        channels: repo.visible(&tab, &query, recovery),
+        channels,
         status: repo.status(),
     }
 }
@@ -235,7 +240,7 @@ fn open_pip(
 #[tauri::command]
 fn get_pip_bootstrap(state: State<'_, AppState>) -> PipBootstrapPayload {
     PipBootstrapPayload {
-        proxy_port: state.proxy_port,
+        proxy_port: state.proxy.port,
         session: state.pip_session.lock().unwrap().clone(),
     }
 }
@@ -340,7 +345,7 @@ pub fn run() {
             app.manage(AppState {
                 local_repo,
                 global_repo,
-                proxy_port: proxy.port,
+                proxy,
                 runtime: rt_handle.clone(),
                 pip_session: Mutex::new(None),
                 main_playing: Mutex::new(false),

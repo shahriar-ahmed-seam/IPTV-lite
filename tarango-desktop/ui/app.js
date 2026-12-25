@@ -73,6 +73,7 @@
   const tileNodes = new Map();
   const RENDER_CHUNK = 160;
   let renderedLimit = RENDER_CHUNK;
+  let visibleReqSeq = 0;
   let renderPending = false;
   let toastTimer = null;
 
@@ -168,7 +169,8 @@
       clearSearchBtn.classList.add('hidden');
     }
     updateSidebarSelection();
-    await invoke('prioritize_tab', { tab: currentTab, global: globalMode });
+    // Prioritize in background without blocking immediate category render
+    invoke('prioritize_tab', { tab: currentTab, global: globalMode }).catch(() => {});
     await refreshVisible(true);
   }
 
@@ -221,6 +223,7 @@
 
   // ---------- Incremental Grid Rendering (Preserves Scroll, Focus & Logos) ----------
   async function refreshVisible(resetScroll = false) {
+    const seq = ++visibleReqSeq;
     const scope = query ? GUIDE_ALL : currentTab;
     const reqGlobal = globalMode;
     const res = await invoke('get_visible', {
@@ -229,7 +232,8 @@
       recovery,
       global: reqGlobal,
     });
-    if (reqGlobal !== globalMode) return;
+    // Drop stale responses if user switched category, search, or Global mode in-flight
+    if (seq !== visibleReqSeq || reqGlobal !== globalMode) return;
     rows = res.channels || [];
     repoStatus = res.status || repoStatus;
     if (resetScroll) {
@@ -281,17 +285,17 @@
     fallback.className = 'tile-fallback';
 
     const logo = document.createElement('img');
-    logo.className = 'tile-logo hidden';
+    logo.className = 'tile-logo';
     logo.alt = '';
     logo.decoding = 'async';
-    logo.loading = 'lazy';
     logo.addEventListener('load', () => {
+      if (!logo.getAttribute('src')) return;
       fallback.classList.add('hidden');
       num.classList.remove('hidden');
-      logo.classList.remove('hidden');
+      logo.classList.add('loaded');
     });
     logo.addEventListener('error', () => {
-      logo.classList.add('hidden');
+      logo.classList.remove('loaded');
       num.classList.add('hidden');
       fallback.classList.remove('hidden');
     });
@@ -353,13 +357,13 @@
     if (refs.logoUrl !== wantedLogo) {
       refs.logoUrl = wantedLogo;
       if (wantedLogo) {
-        refs.logo.classList.add('hidden');
+        refs.logo.classList.remove('loaded');
         refs.num.classList.add('hidden');
         refs.fallback.classList.remove('hidden');
         refs.logo.src = logoProxyUrl(wantedLogo);
       } else {
         refs.logo.removeAttribute('src');
-        refs.logo.classList.add('hidden');
+        refs.logo.classList.remove('loaded');
         refs.num.classList.add('hidden');
         refs.fallback.classList.remove('hidden');
       }

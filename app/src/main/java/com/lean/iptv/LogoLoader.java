@@ -32,6 +32,7 @@ public final class LogoLoader {
     private static final int TARGET_PX = 96;        // tile logo target size (px)
     private static final int TIMEOUT_MS = 8000;
     private static final int MAX_BYTES = 1_500_000; // skip oversized source images
+    private static final byte[] LOGO_MAGIC = new byte[]{'T','R','G','L','O','G','O','1'};
 
     private static LogoLoader instance;
 
@@ -58,9 +59,17 @@ public final class LogoLoader {
             }
         };
         // filesDir (not cacheDir) so the OS won't wipe it under storage pressure.
-        File dir = new File(ctx.getApplicationContext().getFilesDir(), "logos");
+        File dir = new File(ctx.getApplicationContext().getFilesDir(), ".logo_bin");
         if (!dir.exists()) dir.mkdirs();
+        try { new File(dir, ".nomedia").createNewFile(); } catch (Throwable ignored) {}
         diskDir = dir;
+        // Remove legacy plain PNG logo folder so Android gallery never indexes channel logos.
+        File legacy = new File(ctx.getApplicationContext().getFilesDir(), "logos");
+        if (legacy.exists() && legacy.isDirectory()) {
+            File[] old = legacy.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            legacy.delete();
+        }
     }
 
     /**
@@ -111,19 +120,36 @@ public final class LogoLoader {
         });
     }
 
-    // ---------- disk ----------
+    // ---------- disk (opaque .tlg binary format so galleries never index logos) ----------
 
     private File diskFile(String url) {
-        return new File(diskDir, Integer.toHexString(url.hashCode()) + ".png");
+        return new File(diskDir, Integer.toHexString(url.hashCode()) + ".tlg");
     }
 
     private Bitmap fromDisk(String url) {
         try {
             File f = diskFile(url);
             if (!f.exists()) return null;
+            byte[] encoded = new byte[(int) f.length()];
+            if (encoded.length <= LOGO_MAGIC.length) return null;
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                int off = 0, n;
+                while (off < encoded.length && (n = fis.read(encoded, off, encoded.length - off)) > 0) {
+                    off += n;
+                }
+                if (off != encoded.length) return null;
+            }
+            for (int i = 0; i < LOGO_MAGIC.length; i++) {
+                if (encoded[i] != LOGO_MAGIC[i]) return null;
+            }
+            byte[] decoded = new byte[encoded.length - LOGO_MAGIC.length];
+            for (int i = 0; i < decoded.length; i++) {
+                int mask = 0xA5 ^ ((i * 31) & 0xFF);
+                decoded[i] = (byte) (encoded[LOGO_MAGIC.length + i] ^ mask);
+            }
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            return BitmapFactory.decodeByteArray(decoded, 0, decoded.length, opts);
         } catch (Throwable t) {
             return null;
         }
@@ -131,12 +157,21 @@ public final class LogoLoader {
 
     private void toDisk(String url, Bitmap bmp) {
         try {
-            // Write to a temp file then rename, so a half-written PNG is never read.
+            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 90, png);
+            byte[] raw = png.toByteArray();
+            byte[] encoded = new byte[LOGO_MAGIC.length + raw.length];
+            System.arraycopy(LOGO_MAGIC, 0, encoded, 0, LOGO_MAGIC.length);
+            for (int i = 0; i < raw.length; i++) {
+                int mask = 0xA5 ^ ((i * 31) & 0xFF);
+                encoded[LOGO_MAGIC.length + i] = (byte) (raw[i] ^ mask);
+            }
+            // Write to a temp file then rename, so a half-written binary is never read.
             File target = diskFile(url);
             File tmp = new File(target.getAbsolutePath() + ".tmp");
-            FileOutputStream fos = new FileOutputStream(tmp);
-            bmp.compress(Bitmap.CompressFormat.PNG, 90, fos);
-            fos.close();
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(encoded);
+            }
             if (!tmp.renameTo(target)) {
                 tmp.delete();
             }
