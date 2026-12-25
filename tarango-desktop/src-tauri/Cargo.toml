@@ -1,6 +1,6 @@
 [package]
 name = "tarango-desktop"
-version = "1.4.3"
+version = "1.4.4"
 edition = "2021"
 description = "Tarango — Lightweight Bangla IPTV Desktop App"
 authors = ["Tarango"]

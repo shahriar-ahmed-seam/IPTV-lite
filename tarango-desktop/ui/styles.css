@@ -729,6 +729,11 @@ dialog::backdrop {
   flex-direction: column;
 }
 
+.player-overlay.cursor-hidden,
+.player-overlay.cursor-hidden * {
+  cursor: none !important;
+}
+
 .player-video {
   width: 100%;
   height: 100%;

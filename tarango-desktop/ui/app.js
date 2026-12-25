@@ -597,6 +597,8 @@
     playToken++;
     clearTimeout(bannerTimer);
     clearTimeout(numberTimer);
+    clearTimeout(controlsTimer);
+    setCursorHidden(false);
     numberBuffer = '';
     numberEntry.classList.add('hidden');
     destroyStream();
@@ -628,6 +630,8 @@
     playToken++;
     clearTimeout(bannerTimer);
     clearTimeout(numberTimer);
+    clearTimeout(controlsTimer);
+    setCursorHidden(false);
     numberBuffer = '';
     numberEntry.classList.add('hidden');
     destroyStream();
@@ -814,11 +818,20 @@
     }, 1500);
   }
 
+  async function setCursorHidden(hidden) {
+    playerOverlay.classList.toggle('cursor-hidden', hidden);
+    try {
+      await getCurrentWindow().setCursorVisible(!hidden);
+    } catch (_) {}
+  }
+
   function showControlsTemporarily() {
     playerOverlay.classList.add('show-controls');
+    setCursorHidden(false);
     clearTimeout(controlsTimer);
     controlsTimer = setTimeout(() => {
       playerOverlay.classList.remove('show-controls');
+      if (playing) setCursorHidden(true);
     }, 3000);
   }
 
@@ -834,6 +847,9 @@
     if (playFailed) playCurrent();
   });
   playerOverlay.addEventListener('mousemove', showControlsTemporarily);
+  playerOverlay.addEventListener('mousedown', showControlsTemporarily);
+  playerOverlay.addEventListener('mouseleave', () => setCursorHidden(false));
+  window.addEventListener('blur', () => setCursorHidden(false));
   playerVideo.addEventListener('dblclick', toggleFullscreen);
   btnBack.addEventListener('click', closePlayer);
   btnPrevCh.addEventListener('click', prevChannel);

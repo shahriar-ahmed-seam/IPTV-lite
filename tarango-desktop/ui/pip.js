@@ -40,10 +40,21 @@
     return proxyPort ? `http://127.0.0.1:${proxyPort}/stream?url=${encodeURIComponent(url)}` : url;
   }
 
+  async function setCursorHidden(hidden) {
+    pipRoot.classList.toggle('cursor-hidden', hidden);
+    try {
+      await getCurrentWindow().setCursorVisible(!hidden);
+    } catch (_) {}
+  }
+
   function showControls() {
     pipRoot.classList.add('show-controls');
+    setCursorHidden(false);
     clearTimeout(controlsTimer);
-    controlsTimer = setTimeout(() => pipRoot.classList.remove('show-controls'), 2500);
+    controlsTimer = setTimeout(() => {
+      pipRoot.classList.remove('show-controls');
+      setCursorHidden(true);
+    }, 2500);
   }
 
   function destroyStream() {
@@ -168,6 +179,13 @@
 
   statusEl.addEventListener('click', () => { if (failed) playCurrent(); });
   pipRoot.addEventListener('mousemove', showControls);
+  pipRoot.addEventListener('mousedown', showControls);
+  pipRoot.addEventListener('mouseleave', () => {
+    clearTimeout(controlsTimer);
+    pipRoot.classList.remove('show-controls');
+    setCursorHidden(false);
+  });
+  window.addEventListener('blur', () => setCursorHidden(false));
 
   btnPin.addEventListener('click', async () => {
     pinned = !pinned;
