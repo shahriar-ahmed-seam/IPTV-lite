@@ -1,0 +1,3 @@
+[workspace]
+members = ["tarango-core", "src-tauri"]
+resolver = "2"

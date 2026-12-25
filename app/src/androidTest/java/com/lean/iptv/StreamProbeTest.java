@@ -26,6 +26,9 @@ public class StreamProbeTest {
                     String status = "200 OK";
                     if (path.equals("/master.m3u8")) {
                         body = bytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000\nlive.m3u8\n");
+                    } else if (path.equals("/busy.m3u8")) {
+                        status = "503 Service Unavailable";
+                        body = new byte[0];
                     } else if (path.endsWith(".m3u8")) {
                         body = bytes("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n"
                                 + path.substring(1).replace(".m3u8", ".ts") + "\n");
@@ -63,6 +66,10 @@ public class StreamProbeTest {
         assertFalse(StreamProbe.check(base + "login.m3u8"));
         assertFalse(StreamProbe.check(base + "missing.ts"));
         assertTrue(StreamProbe.check(base + "live.ts"));
+        assertEquals(StreamProbe.Result.DEFINITE_FAILURE, StreamProbe.probe(base + "missing.m3u8"));
+        assertEquals(StreamProbe.Result.DEFINITE_FAILURE, StreamProbe.probe(base + "login.m3u8"));
+        assertEquals(StreamProbe.Result.TRANSIENT_FAILURE, StreamProbe.probe(base + "busy.m3u8"));
+        assertEquals(StreamProbe.Result.OK, StreamProbe.probe(base + "live.ts"));
     }
 
     @Test public void searchAcceptsBothNumeralSystems() {

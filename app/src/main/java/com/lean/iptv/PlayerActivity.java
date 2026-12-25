@@ -89,6 +89,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        repo.setPlaybackActive(true);
         if (channels.isEmpty()) return;
         initPlayer();
         playCurrent();
@@ -102,6 +103,7 @@ public class PlayerActivity extends AppCompatActivity {
         numberEntry.setText("");
         numberEntry.setVisibility(View.GONE);
         releasePlayer();
+        repo.setPlaybackActive(false);
     }
 
     // ---------- player ----------
@@ -134,7 +136,7 @@ public class PlayerActivity extends AppCompatActivity {
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     playerStatus.setVisibility(View.GONE);
-                    repo.success(current);
+                    repo.onPlaybackSuccess(current);
                 } else if (state == Player.STATE_ENDED) {
                     unavailable();
                 } else if (state == Player.STATE_BUFFERING) {
@@ -146,7 +148,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void unavailable() {
-        repo.failed(current);
+        repo.onPlaybackFailure(current);
         if (!alternatives.isEmpty()) {
             play(alternatives.removeFirst());
             return;
@@ -264,5 +266,6 @@ public class PlayerActivity extends AppCompatActivity {
         super.onDestroy();
         ui.removeCallbacksAndMessages(null);
         releasePlayer();
+        repo.setPlaybackActive(false);
     }
 }

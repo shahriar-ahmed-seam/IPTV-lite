@@ -5,7 +5,7 @@
 ## Downloads
 
 - [Android TV and phone APK](https://github.com/shahriar-ahmed-seam/IPTV-lite/releases/latest/download/tarango-android-tv.apk) · Android 5.0+ (API 21)
-- [Desktop downloads for Linux and Windows](https://github.com/shahriar-ahmed-seam/IPTV-lite/releases/tag/v1.3.0)
+- [Desktop downloads for Linux (.deb, .AppImage) and Windows (.exe)](https://github.com/shahriar-ahmed-seam/IPTV-lite/releases/latest)
 
 ## Screenshots
 
@@ -16,22 +16,24 @@
 ## Android features
 
 - **Easy browsing** — All ten categories fit in the sidebar. Search by Bangla or English channel name, and save favorites with the star or a long press on OK.
-- **One channel guide** — Built-in and custom playlists are merged, with Bangla stations shown first. The app samples streams in the background, remembers successful checks for one hour, and can try a verified backup when playback fails.
+- **One channel guide** — Built-in and custom playlists are merged, with Bangla stations shown first. Verified channels are persisted permanently across restarts and reboots (stale-while-revalidate), refreshed incrementally in the background with false-negative and mass-failure protection, and automatically fall back to verified backups on playback failure.
 - **TV remote controls** — Use OK to open a channel, Up or Down to switch during playback, number keys to jump, and Back to return.
 - **Lightweight playback** — Hardware decoding through Media3, on-demand logos, and screen-awake while watching.
 - **Wi-Fi and mobile data** — Both connections work. Individual channels depend on the carrier’s access to the stream, and video counts toward the mobile data plan.
 
 Under **আরও**, you can refresh verification, try unverified links, or manage custom playlists.
 
-### Desktop Application (Linux & Windows)
-- **Picture-in-Picture Pop-Up Viewer**:
+### Desktop Application (Rust + Tauri v2 — Linux & Windows)
+- **Exact Android Parity**: Same Bangla interface, categories, search (Bengali & Latin numerals), favorites, custom playlists, and persistent stale-while-revalidate caching engine written in Rust (`tarango-core`).
+- **Global IPTV Mode (Earth Globe Icon / `G`)**: Click the globe icon in the top bar to switch to a separate Global channel guide powered by [`iptv-org/iptv`](https://github.com/iptv-org/iptv) with its own persistent cache; click again to return to your previous local state.
+- **High-Speed Parallel Verification**: Multi-worker parallel Rust async stream probing (24 local / 32 global workers) plus a built-in localhost HLS & logo caching proxy.
+- **Picture-in-Picture Pop-Up Viewer (`P`)**:
   - Detach playback into a separate, resizable floating window.
   - Pin on top of all windows (Always on Top toggle) to keep watching streams while working or browsing.
   - One-click minimize for the main application window.
-  - One-key restore back into the main application.
+  - One-key restore (`R`) back into the main application.
 - **Dedicated Fullscreen Controls**: Instant toggle via interface buttons, video double-click, or `F` / `F11` hotkeys.
-- **Integrated Playback Controls**: Full volume control with slider, mute toggle, play/pause, and channel cycling.
-- **Full Keyboard Navigation**: Comprehensive keyboard shortcuts for every action.
+- **Integrated Playback Controls**: Full volume control with slider, mute toggle, play/pause, number-key channel jump, and channel cycling.
 - **Cross-Platform Packaging**: Native Linux AppImage, DEB package, and Windows NSIS installer.
 
 ---
@@ -107,7 +109,7 @@ The application supports standard M3U and M3U8 playlists. To customize the built
 
 ### Prerequisites
 - Android Build: JDK 17, Android SDK with API 35 build tools.
-- Desktop Build: Node.js (v20+ or v22+) and npm.
+- Desktop Build: Rust stable toolchain (`rustup`), `tauri-cli` v2 (`cargo install tauri-cli --version "^2"`), and on Linux `libwebkit2gtk-4.1-dev` + GTK3 dev libraries.
 
 ### Building the Android APK
 Run Gradle from the root repository directory:
@@ -122,25 +124,12 @@ The compiled, signed release APK is output to:
 Navigate to the `tarango-desktop/` directory:
 ```bash
 cd tarango-desktop
-npm install
+cargo test -p tarango-core
+cd src-tauri
+cargo tauri build
 ```
 
-- **Run in development mode**:
-  ```bash
-  npm start
-  ```
-
-- **Build Linux AppImage and DEB package**:
-  ```bash
-  npm run build:linux
-  ```
-
-- **Build Windows NSIS installer**:
-  ```bash
-  npm run build:win
-  ```
-
-Output binaries are generated in `tarango-desktop/dist/`.
+Output binaries are generated in `tarango-desktop/target/release/bundle/` (`deb/`, `appimage/`, `nsis/`).
 
 ---
 

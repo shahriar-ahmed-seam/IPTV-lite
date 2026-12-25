@@ -8,40 +8,84 @@ import androidx.media3.exoplayer.hls.playlist.*;
 import androidx.media3.exoplayer.dash.DashSegmentIndex;
 import androidx.media3.exoplayer.dash.manifest.*;
 import java.io.*;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import javax.net.ssl.SSLException;
 
 /** Sample media with the same HTTP stack and manifest parsers used for playback.
  * A negative result means unknown, never a permanent blacklist. */
 final class StreamProbe {
+    enum Result {
+        OK,
+        TRANSIENT_FAILURE,
+        DEFINITE_FAILURE
+    }
+
     static final String AGENT = "Mozilla/5.0 (Linux; Android 7.1; TV) ExoPlayer";
     private static final int LIMIT = 256 * 1024;
 
     static boolean check(String url) {
+        return probe(url) == Result.OK;
+    }
+
+    static Result probe(String url) {
         try {
             Sample s = read(url, false);
-            if (s.media()) return true;
+            if (s.media()) return Result.OK;
             if (s.prefix().contains("<MPD")) return dash(s);
             HlsPlaylist playlist = s.hls();
             if (playlist instanceof HlsMultivariantPlaylist) {
                 int attempts = 0;
+                boolean sawTransient = false;
                 for (HlsMultivariantPlaylist.Variant v : ((HlsMultivariantPlaylist) playlist).variants) {
                     try {
-                        if (segments(read(v.url.toString(), false).hls())) return true;
-                    } catch (Exception ignored) {}
+                        Result r = segments(read(v.url.toString(), false).hls());
+                        if (r == Result.OK) return Result.OK;
+                        if (r == Result.TRANSIENT_FAILURE) sawTransient = true;
+                    } catch (Exception e) {
+                        if (classify(e) == Result.TRANSIENT_FAILURE) sawTransient = true;
+                    }
                     if (++attempts == 2) break;
                 }
-                return false;
+                return sawTransient ? Result.TRANSIENT_FAILURE : Result.DEFINITE_FAILURE;
             }
             return segments(playlist);
-        } catch (Exception ignored) {
-            return false;
+        } catch (Exception e) {
+            return classify(e);
         }
     }
 
-    private static boolean segments(HlsPlaylist p) throws IOException {
-        if (!(p instanceof HlsMediaPlaylist)) return false;
+    static Result classify(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            if (c instanceof HttpDataSource.InvalidResponseCodeException) {
+                int code = ((HttpDataSource.InvalidResponseCodeException) c).responseCode;
+                if (code == 408 || code == 429 || code >= 500) {
+                    return Result.TRANSIENT_FAILURE;
+                }
+                return Result.DEFINITE_FAILURE;
+            }
+            if (c instanceof UnknownHostException
+                    || c instanceof SocketTimeoutException
+                    || c instanceof ConnectException
+                    || c instanceof NoRouteToHostException
+                    || c instanceof SocketException
+                    || c instanceof InterruptedIOException
+                    || c instanceof SSLException) {
+                return Result.TRANSIENT_FAILURE;
+            }
+        }
+        return Result.DEFINITE_FAILURE;
+    }
+
+    private static Result segments(HlsPlaylist p) {
+        if (!(p instanceof HlsMediaPlaylist)) return Result.DEFINITE_FAILURE;
         HlsMediaPlaylist media = (HlsMediaPlaylist) p;
         int tried = 0;
+        boolean sawTransient = false;
         for (int i = media.segments.size() - 1; i >= 0 && tried < 2; i--) {
             HlsMediaPlaylist.Segment seg = media.segments.get(i);
             if (seg.hasGapTag) continue;
@@ -53,13 +97,17 @@ final class StreamProbe {
                 }
                 Sample data = read(UriUtil.resolve(p.baseUri, seg.url), true);
                 if (data.media() || (seg.fullSegmentEncryptionKeyUri != null
-                        && data.bytes.length == 1024 && !data.prefix().trim().startsWith("<"))) return true;
-            } catch (IOException ignored) {}
+                        && data.bytes.length == 1024 && !data.prefix().trim().startsWith("<"))) {
+                    return Result.OK;
+                }
+            } catch (IOException e) {
+                if (classify(e) == Result.TRANSIENT_FAILURE) sawTransient = true;
+            }
         }
-        return false;
+        return sawTransient ? Result.TRANSIENT_FAILURE : Result.DEFINITE_FAILURE;
     }
 
-    private static boolean dash(Sample s) throws IOException {
+    private static Result dash(Sample s) throws IOException {
         DashManifest m = new DashManifestParser().parse(s.uri, new ByteArrayInputStream(s.bytes));
         int last = m.getPeriodCount() - 1;
         long duration = m.getPeriodDurationUs(last);
@@ -73,10 +121,10 @@ final class StreamProbe {
                 long count = idx.getAvailableSegmentCount(duration, now);
                 long n = m.dynamic ? first + Math.max(0, count - 2) : first;
                 String url = idx.getSegmentUrl(n).resolveUriString(rep.baseUrls.get(0).url);
-                return read(url, true).media();
+                return read(url, true).media() ? Result.OK : Result.DEFINITE_FAILURE;
             }
         }
-        return false;
+        return Result.DEFINITE_FAILURE;
     }
 
     private static Sample read(String url, boolean chunk) throws IOException {
@@ -90,8 +138,10 @@ final class StreamProbe {
             int n;
             while ((n = in.read(buf, 0, chunk ? 1024 - out.size() : buf.length)) > 0) {
                 out.write(buf, 0, n);
-                if (out.size() > LIMIT || android.os.SystemClock.elapsedRealtime() > deadline)
-                    throw new IOException();
+                if (out.size() > LIMIT) throw new IOException("Response exceeds limit");
+                if (android.os.SystemClock.elapsedRealtime() > deadline) {
+                    throw new SocketTimeoutException("Probe deadline exceeded");
+                }
                 if (out.size() >= 1024 && (chunk || out.size() < 2048 &&
                         new Sample(http.getUri(), out.toByteArray()).media())) break;
             }

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>তরঙ্গ — মিনি প্লেয়ার</title>
+  <link rel="stylesheet" href="./pip.css" />
+</head>
+<body>
+  <div id="pipRoot" class="pip-root">
+    <video id="pipVideo" class="pip-video" autoplay playsinline></video>
+
+    <div id="pipStatus" class="pip-status hidden"></div>
+
+    <div class="pip-top" data-tauri-drag-region>
+      <span id="pipTitle" class="pip-title" data-tauri-drag-region>তরঙ্গ</span>
+      <div class="pip-top-actions">
+        <button type="button" id="btnPin" class="pip-btn active" title="সবার উপরে রাখুন (Always on Top)">📌</button>
+        <button type="button" id="btnMinMain" class="pip-btn" title="মূল উইন্ডো মিনিমাইজ করুন">▁</button>
+        <button type="button" id="btnRestore" class="pip-btn" title="মূল প্লেয়ারে ফিরুন (R)">⤢</button>
+        <button type="button" id="btnClose" class="pip-btn close" title="বন্ধ করুন (Esc)">✕</button>
+      </div>
+    </div>
+
+    <div class="pip-bottom">
+      <button type="button" id="btnPrev" class="pip-btn" title="আগের চ্যানেল (↑ / [)">▲</button>
+      <button type="button" id="btnNext" class="pip-btn" title="পরের চ্যানেল (↓ / ])">▼</button>
+      <button type="button" id="btnPlayPause" class="pip-btn" title="চালান / থামান (Space)">❚❚</button>
+      <button type="button" id="btnMute" class="pip-btn" title="শব্দ বন্ধ/চালু (M)">🔊</button>
+      <input id="pipVolume" type="range" min="0" max="100" value="100" class="pip-slider" aria-label="ভলিউম" />
+    </div>
+  </div>
+
+  <script src="./vendor/hls.min.js"></script>
+  <script src="./pip.js"></script>
+</body>
+</html>

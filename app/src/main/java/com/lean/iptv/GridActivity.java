@@ -28,13 +28,11 @@ public class GridActivity extends AppCompatActivity {
         @Override public void run() {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
                     getSystemService(CONNECTIVITY_SERVICE);
-            android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+            android.net.NetworkInfo info = cm != null ? cm.getActiveNetworkInfo() : null;
             boolean lost = info == null || !info.isConnected();
-            boolean restored = offline && !lost;
             offline = lost;
-            repo.setOffline(lost);
-            if (restored || (!lost && repo.needsRefresh())) reload();
-            else render();
+            repo.onConnectivityTick(GridActivity.this, lost);
+            render();
             summary.postDelayed(this, 10000);
         }
     };
@@ -60,6 +58,7 @@ public class GridActivity extends AppCompatActivity {
         grid.setLayoutManager(new GridLayoutManager(this, Math.max(2, Math.min(5, (width-128)/160))));
         grid.setItemAnimator(null);
         tiles = new GridAdapter((pos, channel) -> {
+            repo.setPlaybackActive(true);
             repo.playing = new ArrayList<>(rows);
             startActivity(new Intent(this, PlayerActivity.class)
                     .putExtra(PlayerActivity.EXTRA_CATEGORY, tab)
@@ -70,7 +69,6 @@ public class GridActivity extends AppCompatActivity {
             if (fav) favorites.remove(channel.url);
             else favorites.add(channel);
             Toast.makeText(this, fav ? "পছন্দ থেকে সরানো হয়েছে" : "পছন্দে যোগ হয়েছে", Toast.LENGTH_SHORT).show();
-            tiles.notifyItemChanged(pos);
             render();
         });
         grid.setAdapter(tiles);
@@ -78,6 +76,7 @@ public class GridActivity extends AppCompatActivity {
 
     @Override protected void onStart() {
         super.onStart();
+        repo.setPlaybackActive(false);
         repo.start(this, this::render, false);
         connectionCheck.run();
     }
@@ -89,7 +88,7 @@ public class GridActivity extends AppCompatActivity {
     }
 
     private void reload() {
-        repo.start(this, this::render, true);
+        repo.manualRefresh(this, this::render);
     }
 
     private void setupSearch() {
@@ -142,10 +141,44 @@ public class GridActivity extends AppCompatActivity {
     private void render() {
         String scope = query.isEmpty() ? tab : Guide.ALL;
         List<Channel> next = repo.visible(scope, query, recovery, favorites);
-        if (!next.equals(rows)) {
-            rows = next;
-            tiles.setData(rows);
+
+        // Preserve D-pad focus across incremental insertions and removals.
+        String focusedUrl = null;
+        int focusedPos = RecyclerView.NO_POSITION;
+        boolean gridHadFocus = grid.hasFocus();
+        if (gridHadFocus) {
+            View focusedChild = grid.getFocusedChild();
+            if (focusedChild != null) {
+                focusedPos = grid.getChildAdapterPosition(focusedChild);
+                if (focusedPos >= 0 && focusedPos < rows.size()) {
+                    focusedUrl = rows.get(focusedPos).url;
+                }
+            }
         }
+
+        rows = next;
+        tiles.setData(rows);
+
+        if (gridHadFocus && !rows.isEmpty() && focusedUrl != null) {
+            int targetPos = -1;
+            for (int i = 0; i < rows.size(); i++) {
+                if (focusedUrl.equals(rows.get(i).url)) {
+                    targetPos = i;
+                    break;
+                }
+            }
+            if (targetPos < 0) {
+                targetPos = Math.max(0, Math.min(focusedPos, rows.size() - 1));
+            }
+            final int restorePos = targetPos;
+            grid.post(() -> {
+                if (!grid.hasFocus()) {
+                    RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(restorePos);
+                    if (vh != null) vh.itemView.requestFocus();
+                }
+            });
+        }
+
         String label = recovery ? "যাচাই হয়নি" : query.isEmpty() ? tab : "খোঁজের ফল";
         summary.setText(label + "  ·  " + Guide.digits(rows.size()) + "টি"
                 + (offline ? "  ইন্টারনেট নেই" : repo.scanning() ? "  যাচাই চলছে…" : ""));
@@ -214,6 +247,7 @@ public class GridActivity extends AppCompatActivity {
                 ((TextView) row.findViewById(R.id.rowName)).setText(name);
                 row.findViewById(R.id.rowDelete).setOnClickListener(v -> {
                     cs.remove(url);
+                    repo.onCustomSourceRemoved(this, url);
                     reload();
                     refreshList[0].run();
                     Toast.makeText(this, "মুছে ফেলা হয়েছে " + name, Toast.LENGTH_SHORT).show();

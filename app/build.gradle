@@ -10,8 +10,8 @@ android {
         // Android 7.1 (S912 TX9 Pro) and up. 21 = Android 5.0 for max compatibility.
         minSdk 21
         targetSdk 35
-        versionCode 5
-        versionName "1.3.1"
+        versionCode 6
+        versionName "1.4.0"
     }
 
     signingConfigs {
@@ -52,6 +52,7 @@ android {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test:runner:1.5.0'
     androidTestImplementation 'junit:junit:4.13.2'
     // Media3 ExoPlayer - hardware video decoding (HLS + DASH support)

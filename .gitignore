@@ -29,7 +29,8 @@ Tarango-v*.apk
 art/
 info.txt
 
-# Electron app build and dependencies
+# Desktop app build outputs
 tarango-desktop/node_modules/
 tarango-desktop/dist/
+tarango-desktop/target/
 

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>তরঙ্গ — Tarango</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="shell" class="shell">
+    <nav id="categoryBar" class="sidebar" aria-label="চ্যানেল বিভাগ"></nav>
+
+    <main class="main-pane">
+      <header class="topbar">
+        <div id="summary" class="summary" aria-live="polite">সব চ্যানেল  ·  ০টি</div>
+
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+          </svg>
+          <input
+            id="searchInput"
+            type="search"
+            class="search-input"
+            placeholder="চ্যানেল খুঁজুন"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="চ্যানেল খুঁজুন"
+          />
+          <button id="clearSearch" type="button" class="clear-btn hidden" aria-label="খোঁজা বন্ধ করুন">×</button>
+        </div>
+
+        <button
+          id="globeBtn"
+          type="button"
+          class="globe-btn"
+          title="বিশ্ব চ্যানেল (iptv-org)"
+          aria-label="বিশ্ব চ্যানেল"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" />
+          </svg>
+        </button>
+
+        <button id="moreBtn" type="button" class="more-btn">আরও  ⋯</button>
+      </header>
+
+      <section class="grid-stage">
+        <div id="channelGrid" class="channel-grid" role="list"></div>
+        <div id="statusText" class="status-text hidden" role="status"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Options Modal ("আরও") -->
+  <dialog id="optionsDialog" closedby="any" aria-labelledby="optionsTitle" class="modal-dialog">
+    <h1 id="optionsTitle" class="sr-only">আরও অপশন</h1>
+    <div class="options-list">
+      <button type="button" class="option-item" data-action="reload" autofocus>আবার যাচাই করুন</button>
+      <button type="button" class="option-item" data-action="recovery">যাচাই হয়নি এমন লিংক দেখুন</button>
+      <button type="button" class="option-item" data-action="sources">নিজের তালিকা</button>
+    </div>
+    <form method="dialog" class="dialog-footer">
+      <button type="submit" class="dialog-btn">বন্ধ করুন</button>
+    </form>
+  </dialog>
+
+  <!-- Custom Sources Modal ("নিজের তালিকা") -->
+  <dialog id="sourcesDialog" closedby="any" aria-labelledby="sourcesTitle" class="modal-dialog sources-dialog">
+    <h1 id="sourcesTitle" class="dialog-title">নিজের তালিকা</h1>
+    <div class="dialog-body">
+      <input id="sourceNameInput" type="text" class="dialog-input" placeholder="তালিকার নাম" autofocus />
+      <input id="sourceUrlInput" type="url" class="dialog-input" placeholder="তালিকার লিংক (https://.../playlist.m3u)" />
+
+      <div class="sources-section-label">নিজের তালিকা</div>
+      <div id="customSourcesList" class="custom-sources-list"></div>
+      <div id="emptyCustomText" class="empty-custom">এখনও কোনো তালিকা যোগ করেননি।</div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" id="closeSourcesBtn" class="dialog-btn">বন্ধ করুন</button>
+      <button type="button" id="addSourceBtn" class="dialog-btn primary">যোগ করুন</button>
+    </div>
+  </dialog>
+
+  <!-- Fullscreen Player Overlay -->
+  <section id="playerOverlay" class="player-overlay hidden" aria-label="ভিডিও প্লেয়ার">
+    <video id="playerVideo" class="player-video" autoplay playsinline></video>
+
+    <div id="channelBanner" class="player-banner hidden"></div>
+    <div id="numberEntry" class="player-number hidden"></div>
+    <button type="button" id="playerStatus" class="player-status hidden"></button>
+
+    <div id="playerControls" class="player-controls">
+      <div class="controls-left">
+        <button type="button" id="btnBack" class="ctrl-btn" title="ফিরে যান (Esc)">← ফিরে যান</button>
+        <span id="playerNowTitle" class="player-now-title"></span>
+      </div>
+      <div class="controls-right">
+        <button type="button" id="btnPrevCh" class="ctrl-btn" title="আগের চ্যানেল (↑)">▲</button>
+        <button type="button" id="btnNextCh" class="ctrl-btn" title="পরের চ্যানেল (↓)">▼</button>
+        <button type="button" id="btnPlayPause" class="ctrl-btn" title="চালান / থামান (Space)">❚❚</button>
+        <button type="button" id="btnMute" class="ctrl-btn" title="শব্দ বন্ধ/চালু (M)">🔊</button>
+        <input id="volumeSlider" type="range" min="0" max="100" value="100" class="volume-slider" aria-label="ভলিউম" />
+        <button type="button" id="btnPip" class="ctrl-btn" title="মিনি প্লেয়ার / উপরে রাখুন (P)">PiP</button>
+        <button type="button" id="btnFullscreen" class="ctrl-btn" title="পূর্ণ স্ক্রিন (F / F11)">⛶</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./vendor/hls.min.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

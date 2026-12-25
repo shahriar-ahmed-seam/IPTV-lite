@@ -86,6 +86,43 @@ public final class Favorites {
         }
     }
 
+    /**
+     * Replaces a broken favorite URL with a working URL for the same station,
+     * preserving favorite order and never duplicating entries.
+     */
+    public boolean replaceUrl(String oldUrl, Channel replacement) {
+        if (oldUrl == null || replacement == null || replacement.url == null
+                || replacement.url.isEmpty() || oldUrl.equals(replacement.url)) {
+            return false;
+        }
+        if (!isFavorite(oldUrl)) return false;
+
+        boolean alreadyHasReplacement = isFavorite(replacement.url);
+        LinkedHashSet<String> updated = new LinkedHashSet<>();
+        for (String line : lines) {
+            if (oldUrl.equals(urlOf(line))) {
+                if (!alreadyHasReplacement) {
+                    String[] parts = line.split(SEP, -1);
+                    String name = !replacement.name.isEmpty()
+                            ? replacement.name : (parts.length > 1 ? parts[1] : "");
+                    String group = (replacement.group != null && !replacement.group.isEmpty())
+                            ? replacement.group : (parts.length > 2 ? parts[2] : "Favorites");
+                    String logo = replacement.logo != null
+                            ? replacement.logo : (parts.length > 3 ? parts[3] : "");
+                    updated.add(replacement.url + SEP + safe(name) + SEP + safe(group) + SEP + safe(logo));
+                }
+            } else {
+                updated.add(line);
+            }
+        }
+        lines.clear();
+        lines.addAll(updated);
+        urls.remove(oldUrl);
+        urls.add(replacement.url);
+        persist();
+        return true;
+    }
+
     /** All favorites as Channel objects, in the order they were added. */
     public List<Channel> list() {
         List<Channel> out = new ArrayList<>();

@@ -1,0 +1,21 @@
+[package]
+name = "tarango-desktop"
+version = "1.4.0"
+edition = "2021"
+description = "Tarango — Lightweight Bangla IPTV Desktop App"
+authors = ["Tarango"]
+license = "MIT"
+
+[lib]
+name = "tarango_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tarango-core = { path = "../tarango-core" }
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
