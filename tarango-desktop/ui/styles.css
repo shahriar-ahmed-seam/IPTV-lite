@@ -72,6 +72,40 @@ html, body {
   flex-direction: column;
   gap: 5px;
   height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #24364E transparent;
+}
+
+.sidebar.global-sidebar {
+  width: 156px;
+  gap: 4px;
+  padding-right: 3px;
+}
+
+.sidebar.global-sidebar .cat-btn {
+  flex: 0 0 38px;
+  font-size: 14.5px;
+  padding: 0 10px;
+}
+
+.sidebar.global-sidebar .cat-btn.selected {
+  background: #164F78;
+}
+
+.sidebar.global-sidebar .cat-btn:hover,
+.sidebar.global-sidebar .cat-btn:focus-visible {
+  background: #1B5E8F;
+  border-color: #67C3FF;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar::-webkit-scrollbar-thumb {
+  background: #24364E;
+  border-radius: 3px;
 }
 
 .cat-btn {

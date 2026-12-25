@@ -60,6 +60,7 @@ impl AppState {
 struct BootstrapPayload {
     proxy_port: u16,
     tabs: Vec<&'static str>,
+    global_tabs: Vec<&'static str>,
     channels: Vec<VisibleChannel>,
     status: RepoStatus,
 }
@@ -83,6 +84,7 @@ fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
     BootstrapPayload {
         proxy_port: state.proxy_port,
         tabs: guide::TABS.to_vec(),
+        global_tabs: guide::GLOBAL_TABS.to_vec(),
         channels,
         status,
     }

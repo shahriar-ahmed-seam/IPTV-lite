@@ -18,6 +18,34 @@ pub const TABS: [&str; 10] = [
     ALL, BANGLA, FAV, NEWS, SPORTS, MOVIES, KIDS, MUSIC, FAITH, OTHER,
 ];
 
+// Global-specific categories derived from full iptv-org/iptv (11,478 channels) analysis.
+pub const G_GENERAL: &str = "সাধারণ";
+pub const G_ENTERTAINMENT: &str = "বিনোদন";
+pub const G_NEWS_BIZ: &str = "খবর ও ব্যবসা";
+pub const G_SERIES: &str = "সিরিজ ও নাটক";
+pub const G_KIDS_ANIM: &str = "শিশু ও কার্টুন";
+pub const G_DOCUMENTARY: &str = "তথ্যচিত্র";
+pub const G_EDU_CULTURE: &str = "শিক্ষা ও সংস্কৃতি";
+pub const G_LIFESTYLE: &str = "ভ্রমণ ও লাইফস্টাইল";
+
+pub const GLOBAL_TABS: [&str; 15] = [
+    ALL,
+    FAV,
+    G_GENERAL,
+    G_ENTERTAINMENT,
+    G_NEWS_BIZ,
+    MOVIES,
+    G_SERIES,
+    SPORTS,
+    G_KIDS_ANIM,
+    MUSIC,
+    G_DOCUMENTARY,
+    G_EDU_CULTURE,
+    G_LIFESTYLE,
+    FAITH,
+    OTHER,
+];
+
 fn station_names() -> &'static HashMap<&'static str, &'static str> {
     static NAMES: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     NAMES.get_or_init(|| {
@@ -157,8 +185,76 @@ pub fn topic(name: &str, group: &str) -> &'static str {
     OTHER
 }
 
+fn global_fallback_patterns() -> &'static [(Regex, &'static str); 11] {
+    static PATS: OnceLock<[(Regex, &'static str); 11]> = OnceLock::new();
+    PATS.get_or_init(|| {
+        [
+            (Regex::new(r"(?i)\b(news|cnn|bbc|cnbc|bloomberg|weather|parliament|business|finance)\b").unwrap(), G_NEWS_BIZ),
+            (Regex::new(r"(?i)\b(sport|sports|cricket|football|soccer|espn|bein|golf|tennis|racing|fight|ufc|wwe)\b").unwrap(), SPORTS),
+            (Regex::new(r"(?i)\b(movie|movies|cinema|film|cine|action|horror|thriller)\b").unwrap(), MOVIES),
+            (Regex::new(r"(?i)\b(series|drama|novela|telenovela|sitcom)\b").unwrap(), G_SERIES),
+            (Regex::new(r"(?i)\b(kid|kids|cartoon|anime|animation|junior|toon|baby|disney)\b").unwrap(), G_KIDS_ANIM),
+            (Regex::new(r"(?i)\b(music|mtv|hits|rock|jazz|pop|concert|vh1|radio)\b").unwrap(), MUSIC),
+            (Regex::new(r"(?i)\b(doc|documentary|history|nature|science|wild|discovery|nat geo)\b").unwrap(), G_DOCUMENTARY),
+            (Regex::new(r"(?i)\b(edu|education|university|school|learn|culture|art|arte)\b").unwrap(), G_EDU_CULTURE),
+            (Regex::new(r"(?i)\b(travel|cook|cooking|food|kitchen|lifestyle|fashion|auto|motor|hunt|fish|outdoor|relax)\b").unwrap(), G_LIFESTYLE),
+            (Regex::new(r"(?i)\b(quran|islam|church|gospel|jesus|catholic|bible|faith|god|religion|ewtn|tbn|peace tv|madani)\b").unwrap(), FAITH),
+            (Regex::new(r"(?i)\b(comedy|humor|entertain|entertainment|classic|retro|family)\b").unwrap(), G_ENTERTAINMENT),
+        ]
+    })
+}
+
+/// Maps semicolon-separated iptv-org `group-title` tags (with name fallback for Undefined)
+/// into the dedicated Global category taxonomy. Supports multi-genre channels cleanly.
+pub fn global_topics(name: &str, group: &str) -> Vec<&'static str> {
+    let mut topics: Vec<&'static str> = Vec::new();
+    let push_unique = |list: &mut Vec<&'static str>, label: &'static str| {
+        if !list.contains(&label) {
+            list.push(label);
+        }
+    };
+
+    for raw_token in group.split(';') {
+        match raw_token.trim().to_lowercase().as_str() {
+            "general" | "public" => push_unique(&mut topics, G_GENERAL),
+            "entertainment" | "comedy" | "family" | "classic" => push_unique(&mut topics, G_ENTERTAINMENT),
+            "news" | "business" | "weather" | "legislative" => push_unique(&mut topics, G_NEWS_BIZ),
+            "movies" => push_unique(&mut topics, MOVIES),
+            "series" => push_unique(&mut topics, G_SERIES),
+            "sports" => push_unique(&mut topics, SPORTS),
+            "kids" | "animation" => push_unique(&mut topics, G_KIDS_ANIM),
+            "music" => push_unique(&mut topics, MUSIC),
+            "documentary" | "science" => push_unique(&mut topics, G_DOCUMENTARY),
+            "education" | "culture" => push_unique(&mut topics, G_EDU_CULTURE),
+            "lifestyle" | "travel" | "cooking" | "outdoor" | "auto" | "relax" => {
+                push_unique(&mut topics, G_LIFESTYLE)
+            }
+            "religious" => push_unique(&mut topics, FAITH),
+            _ => {}
+        }
+    }
+
+    if topics.is_empty() {
+        for (re, label) in global_fallback_patterns() {
+            if re.is_match(name) {
+                push_unique(&mut topics, label);
+                break;
+            }
+        }
+    }
+
+    if topics.is_empty() {
+        topics.push(OTHER);
+    }
+    topics
+}
+
 pub fn matches_tab(ch: &Channel, tab: &str) -> bool {
     tab == ALL || (tab == BANGLA && ch.bangla) || ch.topic == tab
+}
+
+pub fn matches_global_tab(ch: &Channel, tab: &str) -> bool {
+    tab == ALL || ch.global_topics.iter().any(|t| t == tab)
 }
 
 #[cfg(test)]
@@ -181,5 +277,22 @@ mod tests {
         assert!(c.search.contains(&search_key("চ্যানেল 24")));
         assert!(c.search.contains(&search_key("channel২৪")));
         assert!(c.search.contains(&search_key("চ্যানেল২৪")));
+    }
+
+    #[test]
+    fn global_categories_map_multitag_and_undefined_channels() {
+        let multi = Channel::new("Action Flicks", "http://x/1", "Movies;Series", None);
+        assert!(multi.matches_for_mode(MOVIES, true));
+        assert!(multi.matches_for_mode(G_SERIES, true));
+        assert!(!multi.matches_for_mode(OTHER, true));
+
+        let doc = Channel::new("Wild Earth", "http://x/2", "Documentary;Science", None);
+        assert!(doc.matches_for_mode(G_DOCUMENTARY, true));
+
+        let undef_news = Channel::new("World News 24", "http://x/3", "Undefined", None);
+        assert!(undef_news.matches_for_mode(G_NEWS_BIZ, true));
+
+        let truly_other = Channel::new("Home Shopping 1", "http://x/4", "Shop", None);
+        assert!(truly_other.matches_for_mode(OTHER, true));
     }
 }

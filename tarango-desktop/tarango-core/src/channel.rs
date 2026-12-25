@@ -10,6 +10,7 @@ pub struct Channel {
     pub title: String,
     pub key: String,
     pub topic: String,
+    pub global_topics: Vec<String>,
     pub search: String,
     pub bangla: bool,
 }
@@ -35,6 +36,10 @@ impl Channel {
         let search = format!("{} {}", guide::search_key(&name), guide::search_key(&title));
         let bangla = guide::is_bangla(&name, &group, &title);
         let topic = guide::topic(&name, &group).to_string();
+        let global_topics = guide::global_topics(&name, &group)
+            .into_iter()
+            .map(String::from)
+            .collect();
 
         Self {
             name,
@@ -44,6 +49,7 @@ impl Channel {
             title,
             key,
             topic,
+            global_topics,
             search,
             bangla,
         }
@@ -51,6 +57,14 @@ impl Channel {
 
     pub fn matches(&self, tab: &str) -> bool {
         guide::matches_tab(self, tab)
+    }
+
+    pub fn matches_for_mode(&self, tab: &str, is_global: bool) -> bool {
+        if is_global {
+            guide::matches_global_tab(self, tab)
+        } else {
+            guide::matches_tab(self, tab)
+        }
     }
 
     /// Merge fresher metadata (better logo/group/name) for the same URL.

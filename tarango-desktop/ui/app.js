@@ -52,7 +52,8 @@
 
   // ---------- App state ----------
   let proxyPort = 0;
-  let tabs = [];
+  let localTabs = [];
+  let globalTabs = [];
   let globalMode = false;
   let currentTab = GUIDE_ALL;
   let query = '';
@@ -135,16 +136,20 @@
 
   // ---------- Sidebar & Global Toggle ----------
   function buildSidebar() {
+    const activeTabs = globalMode ? globalTabs : localTabs;
+    categoryBar.classList.toggle('global-sidebar', globalMode);
     categoryBar.innerHTML = '';
-    for (const category of tabs) {
+    for (const category of activeTabs) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cat-btn' + (category === currentTab ? ' selected' : '');
       btn.textContent = category;
       btn.dataset.category = category;
+      btn.title = category;
       btn.addEventListener('click', () => selectTab(category, false));
       categoryBar.appendChild(btn);
     }
+    categoryBar.scrollTop = 0;
   }
 
   function updateSidebarSelection() {
@@ -187,6 +192,7 @@
       globeBtn.title = 'আগের চ্যানেলে ফিরুন';
       const st = await invoke('set_global_mode', { enabled: true });
       if (st) repoStatus = st;
+      buildSidebar();
       updateSidebarSelection();
       await refreshVisible(true);
       showToast('বিশ্ব চ্যানেল চালু হয়েছে (iptv-org)');
@@ -203,6 +209,7 @@
       globeBtn.title = 'বিশ্ব চ্যানেল (iptv-org)';
       const st = await invoke('set_global_mode', { enabled: false });
       if (st) repoStatus = st;
+      buildSidebar();
       updateSidebarSelection();
       await refreshVisible(false);
       gridEl.scrollTop = savedLocalState.scrollTop;
@@ -993,7 +1000,8 @@
     installDialogLightDismissFallback();
     const boot = await invoke('get_bootstrap');
     proxyPort = boot.proxy_port;
-    tabs = boot.tabs || [];
+    localTabs = boot.tabs || [];
+    globalTabs = boot.global_tabs || localTabs;
     rows = boot.channels || [];
     repoStatus = boot.status || repoStatus;
 

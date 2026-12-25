@@ -346,7 +346,7 @@ impl RepoInner {
 
             if rec.map(|r| r.is_unavailable()).unwrap_or(false) {
                 unavailable_retries.push(ch.clone());
-            } else if ch.matches(&self.priority) {
+            } else if ch.matches_for_mode(&self.priority, self.config.is_global) {
                 priority_front.push(ch.clone());
             } else {
                 normal_active.push(ch.clone());
@@ -380,7 +380,7 @@ impl RepoInner {
         let mut rest = VecDeque::with_capacity(self.pending.len());
         while let Some(c) = self.pending.pop_front() {
             let is_unavail = self.records.get(&c.url).map(|r| r.is_unavailable()).unwrap_or(false);
-            if c.matches(&self.priority) && !is_unavail {
+            if c.matches_for_mode(&self.priority, self.config.is_global) && !is_unavail {
                 first.push(c);
             } else {
                 rest.push_back(c);
@@ -405,7 +405,7 @@ impl RepoInner {
             let tab_ok = if effective_tab == guide::FAV {
                 favs.is_favorite(&c.url)
             } else {
-                c.matches(effective_tab)
+                c.matches_for_mode(effective_tab, self.config.is_global)
             };
             if !tab_ok {
                 continue;
@@ -449,7 +449,9 @@ impl RepoInner {
             })
             .collect();
 
-        out.sort_by(|a, b| b.bangla.cmp(&a.bangla));
+        if !self.config.is_global {
+            out.sort_by(|a, b| b.bangla.cmp(&a.bangla));
+        }
         out
     }
 
