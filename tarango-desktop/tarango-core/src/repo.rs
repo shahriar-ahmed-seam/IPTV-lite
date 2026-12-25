@@ -33,6 +33,7 @@ pub fn now_ms() -> i64 {
 
 #[derive(Debug, Clone)]
 pub struct RepoConfig {
+    pub is_global: bool,
     pub cache_file: String,
     pub built_in_sources: Vec<PlaylistSource>,
     pub include_custom_sources: bool,
@@ -44,6 +45,7 @@ pub struct RepoConfig {
 impl RepoConfig {
     pub fn local_pc() -> Self {
         Self {
+            is_global: false,
             cache_file: FILE_NAME.to_string(),
             built_in_sources: PlaylistSource::built_in(),
             include_custom_sources: true,
@@ -55,6 +57,7 @@ impl RepoConfig {
 
     pub fn global_pc() -> Self {
         Self {
+            is_global: true,
             cache_file: GLOBAL_FILE_NAME.to_string(),
             built_in_sources: PlaylistSource::global(),
             include_custom_sources: false,
@@ -80,11 +83,19 @@ pub struct VisibleChannel {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RepoStatus {
+    pub is_global: bool,
     pub scanning: bool,
+    pub loading_playlists: bool,
     pub offline: bool,
+    pub paused: bool,
     pub progress: usize,
     pub total_catalog: usize,
     pub verified_count: usize,
+    pub active_workers: usize,
+    pub max_workers: usize,
+    pub last_checked_name: String,
+    pub last_checked_ok: Option<bool>,
+    pub log_line: String,
     pub favorites_empty: bool,
     pub removals_suspended: bool,
 }
@@ -120,6 +131,8 @@ struct RepoInner {
     last_save_at: i64,
     priority: String,
     publish_scheduled: bool,
+    last_checked_name: String,
+    last_checked_ok: Option<bool>,
 }
 
 impl RepoInner {
@@ -173,7 +186,70 @@ impl RepoInner {
             last_save_at: 0,
             priority: default_priority,
             publish_scheduled: false,
+            last_checked_name: String::new(),
+            last_checked_ok: None,
         }
+    }
+
+    fn build_log_line(&self) -> String {
+        let verified = self.count_verified();
+        let total = self.catalog.len();
+        let checked = self.checked_this_run.len();
+        let prefix = if self.config.is_global { "বিশ্ব" } else { "স্থানীয়" };
+
+        if self.offline {
+            return format!(
+                "ইন্টারনেট নেই · ক্যাশ থেকে {}টি {} চ্যানেল দেখানো হচ্ছে",
+                guide::digits(verified),
+                prefix
+            );
+        }
+        if self.policy.is_removals_suspended() {
+            return format!(
+                "নেটওয়ার্ক সমস্যা — চ্যানেল সরানো স্থগিত · সচল {}টি",
+                guide::digits(verified)
+            );
+        }
+        if self.playback_active {
+            return format!(
+                "প্লেব্যাক চলছে — ব্যাকগ্রাউন্ড যাচাই সাময়িক বিরতিতে · সচল {}টি",
+                guide::digits(verified)
+            );
+        }
+        if self.loading_playlists && total == 0 {
+            return if self.config.is_global {
+                "বিশ্ব তালিকা (iptv-org) ডাউনলোড হচ্ছে…".to_string()
+            } else {
+                "চ্যানেল তালিকা লোড হচ্ছে…".to_string()
+            };
+        }
+        if self.scanning() {
+            let tail = if !self.last_checked_name.is_empty() {
+                let mark = match self.last_checked_ok {
+                    Some(true) => "✓",
+                    Some(false) => "×",
+                    None => "…",
+                };
+                format!(" · {} {}", mark, self.last_checked_name)
+            } else {
+                String::new()
+            };
+            let denom = total.max(checked);
+            return format!(
+                "যাচাই চলছে ({}x) · {}/{} · সচল {}টি{}",
+                guide::digits(self.config.max_workers),
+                guide::digits(checked),
+                guide::digits(denom),
+                guide::digits(verified),
+                tail
+            );
+        }
+        format!(
+            "{} যাচাই সম্পন্ন · সচল {}টি (মোট {}টি)",
+            prefix,
+            guide::digits(verified),
+            guide::digits(total)
+        )
     }
 
     fn active(&self, url: &str) -> bool {
@@ -631,7 +707,7 @@ impl ChannelRepository {
         };
 
         if let Some((cache, snapshot)) = snapshot_opt {
-            tokio::task::spawn_blocking(move || {
+            handle.spawn_blocking(move || {
                 cache.write_snapshot(&snapshot);
             });
         }
@@ -890,7 +966,6 @@ impl ChannelRepository {
         channel: Channel,
         result: ProbeResult,
     ) {
-        let mut needs_publish = false;
         let mut retry_delay: Option<i64> = None;
         let mut check_net_needed = false;
 
@@ -899,6 +974,8 @@ impl ChannelRepository {
             st.busy.remove(&channel.url);
             let now = now_ms();
             st.checked_this_run.insert(channel.url.clone());
+            st.last_checked_name = channel.title.clone();
+            st.last_checked_ok = Some(result == ProbeResult::Ok);
 
             if result == ProbeResult::Ok {
                 if st.offline {
@@ -909,7 +986,6 @@ impl ChannelRepository {
                 if became_verified {
                     st.heal_favorites_for_verified_channel(&channel);
                 }
-                needs_publish = true;
             } else {
                 let online = !st.offline;
                 let total_verified = st.count_verified();
@@ -949,7 +1025,6 @@ impl ChannelRepository {
                     Action::MarkedUnavailable => {
                         st.mark_dirty();
                         st.migrate_favorite_if_replaced(&channel);
-                        needs_publish = true;
                     }
                     _ => {}
                 }
@@ -960,7 +1035,7 @@ impl ChannelRepository {
         };
 
         if let Some((cache, snapshot)) = snapshot_to_write {
-            tokio::task::spawn_blocking(move || {
+            handle.spawn_blocking(move || {
                 cache.write_snapshot(&snapshot);
             });
         }
@@ -986,9 +1061,8 @@ impl ChannelRepository {
             });
         }
 
-        if needs_publish {
-            self.schedule_publish(handle);
-        }
+        // Always trigger throttled UI/log update so checking progress and logs stream live.
+        self.schedule_publish(handle);
     }
 
     fn schedule_delayed_retry(
@@ -1035,8 +1109,9 @@ impl ChannelRepository {
             st.publish_scheduled = true;
         }
         let repo = Arc::clone(self);
+        let rt = handle.clone();
         handle.spawn(async move {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(Duration::from_millis(450)).await;
             let snapshot_opt = {
                 let mut st = repo.inner.lock().unwrap();
                 st.publish_scheduled = false;
@@ -1047,7 +1122,7 @@ impl ChannelRepository {
                 }
             };
             if let Some((cache, snapshot)) = snapshot_opt {
-                tokio::task::spawn_blocking(move || {
+                rt.spawn_blocking(move || {
                     cache.write_snapshot(&snapshot);
                 });
             }
@@ -1069,11 +1144,19 @@ impl ChannelRepository {
         let st = self.inner.lock().unwrap();
         let fav_empty = st.favorites.lock().unwrap().is_empty();
         RepoStatus {
+            is_global: st.config.is_global,
             scanning: st.scanning(),
+            loading_playlists: st.loading_playlists,
             offline: st.offline,
+            paused: st.paused,
             progress: st.checked_this_run.len(),
             total_catalog: st.catalog.len(),
             verified_count: st.count_verified(),
+            active_workers: st.busy.len(),
+            max_workers: st.config.max_workers,
+            last_checked_name: st.last_checked_name.clone(),
+            last_checked_ok: st.last_checked_ok,
+            log_line: st.build_log_line(),
             favorites_empty: fav_empty,
             removals_suspended: st.policy.is_removals_suspended(),
         }
@@ -1365,5 +1448,35 @@ mod tests {
 
         assert!(global_repo.toggle_favorite("http://global/bbc.m3u8"));
         assert!(global_repo.visible(guide::FAV, "", false).len() == 1);
+    }
+
+    #[test]
+    fn set_paused_from_sync_non_tokio_thread_does_not_panic() {
+        let dir = tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(2)
+            .build()
+            .unwrap();
+        let handle = rt.handle().clone();
+
+        let repo = ChannelRepository::new(dir.path().to_path_buf());
+        // Mark repo dirty so set_paused(true) triggers spawn_blocking snapshot write.
+        {
+            let mut st = repo.inner.lock().unwrap();
+            let ch = Channel::new("Somoy TV", "http://127.0.0.1:1/somoy.m3u8", "News", None);
+            st.merge_channels(vec![ch.clone()], true, false);
+            st.record_success_for(&ch, now_ms());
+        }
+
+        // Call set_paused from a plain std::thread (identical to a sync Tauri command thread!)
+        let repo_clone = Arc::clone(&repo);
+        let handle_clone = handle.clone();
+        std::thread::spawn(move || {
+            repo_clone.set_paused(&handle_clone, true);
+            repo_clone.set_paused(&handle_clone, false);
+        })
+        .join()
+        .expect("set_paused panicked outside Tokio runtime context!");
     }
 }

@@ -14,6 +14,10 @@
   // ---------- DOM refs ----------
   const categoryBar = document.getElementById('categoryBar');
   const summaryEl = document.getElementById('summary');
+  const localLogBar = document.getElementById('localLogBar');
+  const localLogText = document.getElementById('localLogText');
+  const globalLogBar = document.getElementById('globalLogBar');
+  const globalLogText = document.getElementById('globalLogText');
   const searchInput = document.getElementById('searchInput');
   const clearSearchBtn = document.getElementById('clearSearch');
   const globeBtn = document.getElementById('globeBtn');
@@ -66,6 +70,8 @@
 
   // Keyed DOM node pool for incremental grid reconciliation without redrawing loaded tiles.
   const tileNodes = new Map();
+  const RENDER_CHUNK = 160;
+  let renderedLimit = RENDER_CHUNK;
   let renderPending = false;
   let toastTimer = null;
 
@@ -179,7 +185,8 @@
       globeBtn.classList.add('active');
       globeBtn.setAttribute('aria-pressed', 'true');
       globeBtn.title = 'আগের চ্যানেলে ফিরুন';
-      await invoke('set_global_mode', { enabled: true });
+      const st = await invoke('set_global_mode', { enabled: true });
+      if (st) repoStatus = st;
       updateSidebarSelection();
       await refreshVisible(true);
       showToast('বিশ্ব চ্যানেল চালু হয়েছে (iptv-org)');
@@ -194,7 +201,8 @@
       globeBtn.classList.remove('active');
       globeBtn.setAttribute('aria-pressed', 'false');
       globeBtn.title = 'বিশ্ব চ্যানেল (iptv-org)';
-      await invoke('set_global_mode', { enabled: false });
+      const st = await invoke('set_global_mode', { enabled: false });
+      if (st) repoStatus = st;
       updateSidebarSelection();
       await refreshVisible(false);
       gridEl.scrollTop = savedLocalState.scrollTop;
@@ -207,16 +215,37 @@
   // ---------- Incremental Grid Rendering (Preserves Scroll, Focus & Logos) ----------
   async function refreshVisible(resetScroll = false) {
     const scope = query ? GUIDE_ALL : currentTab;
+    const reqGlobal = globalMode;
     const res = await invoke('get_visible', {
       tab: scope,
       query,
       recovery,
-      global: globalMode,
+      global: reqGlobal,
     });
+    if (reqGlobal !== globalMode) return;
     rows = res.channels || [];
     repoStatus = res.status || repoStatus;
+    if (resetScroll) {
+      renderedLimit = RENDER_CHUNK;
+    }
     renderGrid(resetScroll);
     renderHeaderAndEmpty();
+  }
+
+  async function refreshStatusOnly() {
+    if (playing) return;
+    const reqGlobal = globalMode;
+    try {
+      const st = await invoke('get_status', { global: reqGlobal });
+      if (reqGlobal !== globalMode || !st) return;
+      const verifiedChanged = st.verified_count !== repoStatus.verified_count;
+      const catalogChanged = st.total_catalog !== repoStatus.total_catalog;
+      repoStatus = st;
+      renderHeaderAndEmpty();
+      if (verifiedChanged || (recovery && catalogChanged) || (rows.length === 0 && st.verified_count > 0)) {
+        await refreshVisible(false);
+      }
+    } catch (_) {}
   }
 
   function scheduleRefresh() {
@@ -339,8 +368,9 @@
       : -1;
     const prevScrollTop = gridEl.scrollTop;
 
+    const displayCount = Math.min(rows.length, renderedLimit);
     const nextUrls = new Set();
-    for (let i = 0; i < rows.length; i++) {
+    for (let i = 0; i < displayCount; i++) {
       const ch = rows[i];
       nextUrls.add(ch.url);
       let node = tileNodes.get(ch.url);
@@ -358,7 +388,7 @@
       }
     }
 
-    for (let i = 0; i < rows.length; i++) {
+    for (let i = 0; i < displayCount; i++) {
       const desired = tileNodes.get(rows[i].url);
       const currentAtPos = gridEl.children[i];
       if (currentAtPos !== desired) {
@@ -372,14 +402,23 @@
       gridEl.scrollTop = prevScrollTop;
     }
 
-    if (gridHadFocus && rows.length > 0 && focusedUrl) {
+    if (gridHadFocus && displayCount > 0 && focusedUrl) {
       const target = tileNodes.get(focusedUrl)
-        || gridEl.children[Math.max(0, Math.min(focusedOldIndex, rows.length - 1))];
+        || gridEl.children[Math.max(0, Math.min(focusedOldIndex, displayCount - 1))];
       if (target && document.activeElement !== target) {
         target.focus({ preventScroll: true });
       }
     }
   }
+
+  // Progressively load more tiles as the user scrolls huge Global channel lists
+  gridEl.addEventListener('scroll', () => {
+    if (renderedLimit >= rows.length) return;
+    if (gridEl.scrollTop + gridEl.clientHeight >= gridEl.scrollHeight - 400) {
+      renderedLimit = Math.min(rows.length, renderedLimit + RENDER_CHUNK);
+      renderGrid(false);
+    }
+  });
 
   function renderHeaderAndEmpty() {
     const baseLabel = recovery ? 'যাচাই হয়নি' : query ? 'খোঁজের ফল' : currentTab;
@@ -387,9 +426,20 @@
     const suffix = repoStatus.offline
       ? '  ইন্টারনেট নেই'
       : repoStatus.scanning
-        ? `  যাচাই চলছে… (${bnDigits(repoStatus.progress)}/${bnDigits(repoStatus.total_catalog || repoStatus.progress)})`
+        ? '  যাচাই চলছে…'
         : '';
     summaryEl.textContent = `${label}  ·  ${bnDigits(rows.length)}টি${suffix}`;
+
+    // Show separate checking log bars for Local vs Global mode
+    localLogBar.classList.toggle('hidden', globalMode);
+    globalLogBar.classList.toggle('hidden', !globalMode);
+    const activeLogBar = globalMode ? globalLogBar : localLogBar;
+    const activeLogText = globalMode ? globalLogText : localLogText;
+    activeLogBar.classList.toggle('scanning', !!repoStatus.scanning);
+    activeLogBar.classList.toggle('offline', !!repoStatus.offline);
+    if (repoStatus.log_line) {
+      activeLogText.textContent = repoStatus.log_line;
+    }
 
     const isEmpty = rows.length === 0;
     gridEl.classList.toggle('hidden', isEmpty);
@@ -953,7 +1003,7 @@
 
     await listen('channels-updated', (event) => {
       if (Boolean(event.payload) === globalMode) {
-        scheduleRefresh();
+        refreshStatusOnly();
       }
     });
 
@@ -972,8 +1022,8 @@
     });
 
     setInterval(() => {
-      if (!playing) scheduleRefresh();
-    }, 3000);
+      if (!playing) refreshStatusOnly();
+    }, 1500);
   }
 
   init().catch((err) => {

@@ -104,13 +104,20 @@ fn get_visible(
 }
 
 #[tauri::command]
-fn set_global_mode(state: State<'_, AppState>, enabled: bool) {
+fn get_status(state: State<'_, AppState>, global: bool) -> RepoStatus {
+    state.repo_for(global).status()
+}
+
+#[tauri::command]
+fn set_global_mode(state: State<'_, AppState>, enabled: bool) -> RepoStatus {
     if enabled {
         state.local_repo.set_paused(&state.runtime, true);
         state.global_repo.set_paused(&state.runtime, false);
+        state.global_repo.status()
     } else {
         state.global_repo.set_paused(&state.runtime, true);
         state.local_repo.set_paused(&state.runtime, false);
+        state.local_repo.status()
     }
 }
 
@@ -342,6 +349,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_bootstrap,
             get_visible,
+            get_status,
             set_global_mode,
             prioritize_tab,
             manual_refresh,

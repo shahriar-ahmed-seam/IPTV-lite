@@ -46,6 +46,18 @@
         <button id="moreBtn" type="button" class="more-btn">আরও  ⋯</button>
       </header>
 
+      <section id="localLogBar" class="check-log-bar local-log" aria-live="polite">
+        <span class="log-dot" aria-hidden="true"></span>
+        <span class="log-badge">স্থানীয়</span>
+        <span id="localLogText" class="log-text">চ্যানেল তালিকা প্রস্তুত হচ্ছে…</span>
+      </section>
+
+      <section id="globalLogBar" class="check-log-bar global-log hidden" aria-live="polite">
+        <span class="log-dot" aria-hidden="true"></span>
+        <span class="log-badge">বিশ্ব · iptv-org</span>
+        <span id="globalLogText" class="log-text">বিশ্ব তালিকা প্রস্তুত হচ্ছে…</span>
+      </section>
+
       <section class="grid-stage">
         <div id="channelGrid" class="channel-grid" role="list"></div>
         <div id="statusText" class="status-text hidden" role="status"></div>
