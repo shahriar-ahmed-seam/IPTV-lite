@@ -18,6 +18,6 @@
     <color name="tile_stroke">#3A2E68</color>
     <color name="chip_idle">#1C1540</color>
     <color name="search_bg">#221A45</color>
-    <!-- Adaptive launcher icon background (from the generated icon set). -->
-    <color name="ic_launcher_background">#1e2846</color>
+    <!-- Adaptive launcher icon background (Sunset Porcelain Wave coral). -->
+    <color name="ic_launcher_background">#FF6E35</color>
 </resources>

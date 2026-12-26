@@ -8,44 +8,91 @@
 </head>
 <body>
   <div id="shell" class="shell">
-    <nav id="categoryBar" class="sidebar" aria-label="চ্যানেল বিভাগ"></nav>
-
-    <main class="main-pane">
-      <header class="topbar">
-        <div id="summary" class="summary" aria-live="polite">সব চ্যানেল  ·  ০টি</div>
-
-        <div class="search-wrap">
-          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
-          </svg>
-          <input
-            id="searchInput"
-            type="search"
-            class="search-input"
-            placeholder="চ্যানেল খুঁজুন"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="চ্যানেল খুঁজুন"
-          />
-          <button id="clearSearch" type="button" class="clear-btn hidden" aria-label="খোঁজা বন্ধ করুন">×</button>
+    <!-- Refined macOS / Apple TV Glass Sidebar -->
+    <aside class="sidebar-panel" aria-label="নেভিগেশন">
+      <div class="brand-header">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="./logo.png" alt="" />
         </div>
+        <div class="brand-copy">
+          <span class="brand-name">তরঙ্গ</span>
+          <span class="brand-sub">Tarango Live</span>
+        </div>
+      </div>
 
+      <!-- iOS Segmented Control: Local vs Global -->
+      <div class="mode-segment" role="group" aria-label="চ্যানেল উৎস">
+        <button
+          id="localModeBtn"
+          type="button"
+          class="seg-btn active"
+          aria-pressed="true"
+          title="স্থানীয় চ্যানেল (G)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 6h-7.59l3.29-3.29L16 2l-4 4-4-4-.71.71L10.59 6H3c-1.1 0-2 .89-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.11-.9-2-2-2zm0 14H3V8h18v12z" />
+          </svg>
+          <span>স্থানীয়</span>
+        </button>
         <button
           id="globeBtn"
           type="button"
-          class="globe-btn"
-          title="বিশ্ব চ্যানেল (iptv-org)"
-          aria-label="বিশ্ব চ্যানেল"
+          class="seg-btn"
           aria-pressed="false"
+          title="বিশ্ব চ্যানেল · iptv-org (G)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" />
           </svg>
+          <span>বিশ্ব</span>
         </button>
+      </div>
 
-        <button id="moreBtn" type="button" class="more-btn">আরও  ⋯</button>
+      <nav id="categoryBar" class="sidebar" aria-label="চ্যানেল বিভাগ"></nav>
+    </aside>
+
+    <!-- Main Content Surface -->
+    <main class="main-pane">
+      <header class="topbar">
+        <div class="title-group">
+          <h1 id="summary" class="summary" aria-live="polite">সব চ্যানেল</h1>
+          <span id="summaryCount" class="summary-count">০টি</span>
+          <span id="summaryLiveChip" class="summary-live-chip hidden">
+            <span class="live-chip-dot" aria-hidden="true"></span>
+            <span id="summaryLiveText">যাচাই চলছে</span>
+          </span>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+            </svg>
+            <input
+              id="searchInput"
+              type="search"
+              class="search-input"
+              placeholder="চ্যানেল খুঁজুন"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="চ্যানেল খুঁজুন"
+            />
+            <kbd id="searchKbd" class="search-kbd" aria-hidden="true">/</kbd>
+            <button id="clearSearch" type="button" class="clear-btn hidden" aria-label="খোঁজা বন্ধ করুন">×</button>
+          </div>
+
+          <button id="moreBtn" type="button" class="more-btn" aria-label="আরও অপশন">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="5" cy="12" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="19" cy="12" r="2" />
+            </svg>
+            <span>আরও</span>
+          </button>
+        </div>
       </header>
 
+      <!-- Separate Slim Glass Checking Activity Strips -->
       <section id="localLogBar" class="check-log-bar local-log" aria-live="polite">
         <span class="log-dot" aria-hidden="true"></span>
         <span class="log-badge">স্থানীয়</span>
@@ -58,11 +105,45 @@
         <span id="globalLogText" class="log-text">বিশ্ব তালিকা প্রস্তুত হচ্ছে…</span>
       </section>
 
+      <!-- Global Region Pills + Custom Dark Glass Searchable Country Picker -->
       <section id="globalFilterBar" class="global-filter-bar hidden" aria-label="অঞ্চল ও দেশ ফিল্টার">
         <div id="regionPills" class="region-pills"></div>
-        <select id="countrySelect" class="country-select" aria-label="দেশ বাছাই করুন">
-          <option value="">সব দেশ</option>
-        </select>
+
+        <div id="countryPickerWrap" class="country-picker-wrap">
+          <button
+            id="countryTrigger"
+            type="button"
+            class="country-trigger"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+            aria-controls="countryPopover"
+          >
+            <svg class="country-trigger-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z" />
+            </svg>
+            <span id="countryTriggerLabel" class="country-trigger-label">সব দেশ</span>
+            <svg class="country-chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+            </svg>
+          </button>
+
+          <div id="countryPopover" class="country-popover hidden" role="dialog" aria-label="দেশ বাছাই করুন">
+            <div class="country-search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+              </svg>
+              <input
+                id="countrySearchInput"
+                type="search"
+                class="country-search-input"
+                placeholder="দেশ খুঁজুন…"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <div id="countryList" class="country-list" role="listbox"></div>
+          </div>
+        </div>
       </section>
 
       <section class="grid-stage">
@@ -74,11 +155,20 @@
 
   <!-- Options Modal ("আরও") -->
   <dialog id="optionsDialog" closedby="any" aria-labelledby="optionsTitle" class="modal-dialog">
-    <h1 id="optionsTitle" class="sr-only">আরও অপশন</h1>
+    <h1 id="optionsTitle" class="dialog-title">আরও অপশন</h1>
     <div class="options-list">
-      <button type="button" class="option-item" data-action="reload" autofocus>আবার যাচাই করুন</button>
-      <button type="button" class="option-item" data-action="recovery">যাচাই হয়নি এমন লিংক দেখুন</button>
-      <button type="button" class="option-item" data-action="sources">নিজের তালিকা</button>
+      <button type="button" class="option-item" data-action="reload" autofocus>
+        <span class="option-icon" aria-hidden="true">↻</span>
+        <span>আবার যাচাই করুন</span>
+      </button>
+      <button type="button" class="option-item" data-action="recovery">
+        <span class="option-icon" aria-hidden="true">◎</span>
+        <span>যাচাই হয়নি এমন লিংক দেখুন</span>
+      </button>
+      <button type="button" class="option-item" data-action="sources">
+        <span class="option-icon" aria-hidden="true">☰</span>
+        <span>নিজের তালিকা</span>
+      </button>
     </div>
     <form method="dialog" class="dialog-footer">
       <button type="submit" class="dialog-btn">বন্ধ করুন</button>
@@ -92,7 +182,7 @@
       <input id="sourceNameInput" type="text" class="dialog-input" placeholder="তালিকার নাম" autofocus />
       <input id="sourceUrlInput" type="url" class="dialog-input" placeholder="তালিকার লিংক (https://.../playlist.m3u)" />
 
-      <div class="sources-section-label">নিজের তালিকা</div>
+      <div class="sources-section-label">সংরক্ষিত তালিকা</div>
       <div id="customSourcesList" class="custom-sources-list"></div>
       <div id="emptyCustomText" class="empty-custom">এখনও কোনো তালিকা যোগ করেননি।</div>
     </div>
@@ -111,18 +201,20 @@
     <button type="button" id="playerStatus" class="player-status hidden"></button>
 
     <div id="playerControls" class="player-controls">
-      <div class="controls-left">
-        <button type="button" id="btnBack" class="ctrl-btn" title="ফিরে যান (Esc)">← ফিরে যান</button>
-        <span id="playerNowTitle" class="player-now-title"></span>
-      </div>
-      <div class="controls-right">
-        <button type="button" id="btnPrevCh" class="ctrl-btn" title="আগের চ্যানেল (↑)">▲</button>
-        <button type="button" id="btnNextCh" class="ctrl-btn" title="পরের চ্যানেল (↓)">▼</button>
-        <button type="button" id="btnPlayPause" class="ctrl-btn" title="চালান / থামান (Space)">❚❚</button>
-        <button type="button" id="btnMute" class="ctrl-btn" title="শব্দ বন্ধ/চালু (M)">🔊</button>
-        <input id="volumeSlider" type="range" min="0" max="100" value="100" class="volume-slider" aria-label="ভলিউম" />
-        <button type="button" id="btnPip" class="ctrl-btn" title="মিনি প্লেয়ার / উপরে রাখুন (P)">PiP</button>
-        <button type="button" id="btnFullscreen" class="ctrl-btn" title="পূর্ণ স্ক্রিন (F / F11)">⛶</button>
+      <div class="controls-pill">
+        <div class="controls-left">
+          <button type="button" id="btnBack" class="ctrl-btn ctrl-back" title="ফিরে যান (Esc)">← ফিরে যান</button>
+          <span id="playerNowTitle" class="player-now-title"></span>
+        </div>
+        <div class="controls-right">
+          <button type="button" id="btnPrevCh" class="ctrl-btn icon-only" title="আগের চ্যানেল (↑)">▲</button>
+          <button type="button" id="btnNextCh" class="ctrl-btn icon-only" title="পরের চ্যানেল (↓)">▼</button>
+          <button type="button" id="btnPlayPause" class="ctrl-btn icon-only" title="চালান / থামান (Space)">❚❚</button>
+          <button type="button" id="btnMute" class="ctrl-btn icon-only" title="শব্দ বন্ধ/চালু (M)">🔊</button>
+          <input id="volumeSlider" type="range" min="0" max="100" value="100" class="volume-slider" aria-label="ভলিউম" />
+          <button type="button" id="btnPip" class="ctrl-btn" title="মিনি প্লেয়ার / উপরে রাখুন (P)">PiP</button>
+          <button type="button" id="btnFullscreen" class="ctrl-btn icon-only" title="পূর্ণ স্ক্রিন (F / F11)">⛶</button>
+        </div>
       </div>
     </div>
   </section>

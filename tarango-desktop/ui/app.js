@@ -10,19 +10,72 @@
   const GUIDE_FAV = 'পছন্দের';
 
   const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
+  const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>';
+
+  // Crisp SF-Symbol-inspired inline SVG icons for every Local & Global category
+  function categoryIconSvg(name) {
+    const stroke = 'fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"';
+    if (name === GUIDE_ALL) return `<svg viewBox="0 0 24 24" ${stroke}><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>`;
+    if (name === GUIDE_FAV) return `<svg viewBox="0 0 24 24" ${stroke}><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z"/></svg>`;
+    if (name.includes('খবর') || name.includes('সংবাদ')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M4 6a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z"/><path d="M8 8h7M8 12h7M8 16h4"/></svg>`;
+    if (name.includes('খেলা')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M8 21h8M12 17v4M6 4h12v5a6 6 0 0 1-12 0V4z"/><path d="M6 6H4a2 2 0 0 0 0 4h2M18 6h2a2 2 0 0 1 0 4h-2"/></svg>`;
+    if (name.includes('সিনেমা')) return `<svg viewBox="0 0 24 24" ${stroke}><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9.5h4M17 9.5h4M3 14.5h4M17 14.5h4"/></svg>`;
+    if (name.includes('সিরিজ') || name.includes('নাটক')) return `<svg viewBox="0 0 24 24" ${stroke}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg>`;
+    if (name.includes('বিনোদন')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>`;
+    if (name.includes('শিশু') || name.includes('কার্টুন')) return `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg>`;
+    if (name.includes('গান') || name.includes('রেডিও')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>`;
+    if (name.includes('তথ্যচিত্র')) return `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.1 5.6-5.6 2.1 2.1-5.6 5.6-2.1z"/></svg>`;
+    if (name.includes('শিক্ষা') || name.includes('সংস্কৃতি')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M2 7l10-4 10 4-10 4-10-4z"/><path d="M6 9v6c0 1.8 2.7 3 6 3s6-1.2 6-3V9"/></svg>`;
+    if (name.includes('ভ্রমণ') || name.includes('লাইফস্টাইল')) return `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>`;
+    if (name.includes('ধর্ম') || name.includes('ইসলাম')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M19 14.5A7.5 7.5 0 1 1 9.5 5a6 6 0 0 0 9.5 9.5z"/></svg>`;
+    if (name.includes('বাংলাদেশ')) return `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="9"/><circle cx="11" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>`;
+    if (name.includes('আঞ্চলিক')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>`;
+    if (name.includes('শপিং')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>`;
+    if (name.includes('সাধারণ')) return `<svg viewBox="0 0 24 24" ${stroke}><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>`;
+    return `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="8"/><path d="M8 12h8M12 8v8"/></svg>`;
+  }
+
+  // Strip noisy quality/availability tags from display title and surface them cleanly as badges
+  function parseChannelDisplay(rawTitle) {
+    const raw = String(rawTitle || '').trim();
+    let quality = '';
+    const qualMatch = raw.match(/\((2160p|4K|1080p|1080i|720p|576p|576i|540p|480p|360p|288p|240p)\)/i);
+    if (qualMatch) {
+      const q = qualMatch[1].toUpperCase();
+      quality = q === '2160P' ? '4K' : q.replace('P', 'p').replace('I', 'i');
+    }
+    const clean = raw
+      .replace(/\s*\((?:2160p|4K|1080p|1080i|720p|576p|576i|540p|480p|360p|288p|240p)\)/gi, '')
+      .replace(/\s*\[(?:Not 24\/7|Geo-blocked|Geo-restricted)\]/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim() || raw;
+    const isHd = /^(4K|1080|720)/i.test(quality);
+    return { clean, quality, isHd };
+  }
 
   // ---------- DOM refs ----------
+  const shellEl = document.getElementById('shell');
   const categoryBar = document.getElementById('categoryBar');
   const summaryEl = document.getElementById('summary');
+  const summaryCountEl = document.getElementById('summaryCount');
+  const summaryLiveChip = document.getElementById('summaryLiveChip');
+  const summaryLiveText = document.getElementById('summaryLiveText');
   const localLogBar = document.getElementById('localLogBar');
   const localLogText = document.getElementById('localLogText');
   const globalLogBar = document.getElementById('globalLogBar');
   const globalLogText = document.getElementById('globalLogText');
   const globalFilterBar = document.getElementById('globalFilterBar');
   const regionPillsEl = document.getElementById('regionPills');
-  const countrySelectEl = document.getElementById('countrySelect');
+  const countryPickerWrap = document.getElementById('countryPickerWrap');
+  const countryTrigger = document.getElementById('countryTrigger');
+  const countryTriggerLabel = document.getElementById('countryTriggerLabel');
+  const countryPopover = document.getElementById('countryPopover');
+  const countrySearchInput = document.getElementById('countrySearchInput');
+  const countryListEl = document.getElementById('countryList');
   const searchInput = document.getElementById('searchInput');
+  const searchKbd = document.getElementById('searchKbd');
   const clearSearchBtn = document.getElementById('clearSearch');
+  const localModeBtn = document.getElementById('localModeBtn');
   const globeBtn = document.getElementById('globeBtn');
   const moreBtn = document.getElementById('moreBtn');
   const gridEl = document.getElementById('channelGrid');
@@ -60,6 +113,8 @@
   let globalMode = false;
   let globalRegion = '';
   let globalCountry = '';
+  let availableCountries = [];
+  let countryPopoverOpen = false;
   let lastCountriesSig = '';
   let currentTab = GUIDE_ALL;
   let query = '';
@@ -149,25 +204,45 @@
   // ---------- Sidebar & Global Toggle ----------
   function buildSidebar() {
     const activeTabs = globalMode ? globalTabs : localTabs;
-    categoryBar.classList.toggle('global-sidebar', globalMode);
+    shellEl.classList.toggle('global-theme', globalMode);
+    localModeBtn.classList.toggle('active', !globalMode);
+    localModeBtn.setAttribute('aria-pressed', String(!globalMode));
+    globeBtn.classList.toggle('active', globalMode);
+    globeBtn.setAttribute('aria-pressed', String(globalMode));
+
     categoryBar.innerHTML = '';
-    for (const category of activeTabs) {
+    for (let i = 0; i < activeTabs.length; i++) {
+      const category = activeTabs[i];
+      if (i === 2) {
+        const div = document.createElement('div');
+        div.className = 'sidebar-divider';
+        div.setAttribute('role', 'separator');
+        categoryBar.appendChild(div);
+      }
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cat-btn' + (category === currentTab ? ' selected' : '');
       btn.dataset.category = category;
       btn.title = category;
 
+      const left = document.createElement('span');
+      left.className = 'cat-left';
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'cat-icon';
+      iconSpan.innerHTML = categoryIconSvg(category);
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'cat-label';
+      labelSpan.textContent = category;
+      left.append(iconSpan, labelSpan);
+
+      btn.appendChild(left);
+
       if (globalMode) {
-        const labelSpan = document.createElement('span');
-        labelSpan.className = 'cat-label';
-        labelSpan.textContent = category;
         const countSpan = document.createElement('span');
         countSpan.className = 'cat-count hidden';
-        btn.append(labelSpan, countSpan);
+        btn.appendChild(countSpan);
         btn._countEl = countSpan;
-      } else {
-        btn.textContent = category;
       }
 
       btn.addEventListener('click', () => selectTab(category, false));
@@ -176,13 +251,124 @@
     categoryBar.scrollTop = 0;
   }
 
+  function updateCountryTrigger() {
+    if (globalCountry) {
+      const found = availableCountries.find((c) => c.code === globalCountry);
+      countryTriggerLabel.textContent = found
+        ? `${found.label} (${bnDigits(found.count)})`
+        : globalCountry;
+      countryTrigger.classList.add('has-country');
+    } else {
+      countryTriggerLabel.textContent = globalRegion
+        ? 'এই অঞ্চলের সব দেশ'
+        : `সব দেশ (${bnDigits(availableCountries.length)}টি)`;
+      countryTrigger.classList.remove('has-country');
+    }
+  }
+
+  function renderCountryOptions(filterText = '') {
+    const q = filterText.trim().toLowerCase();
+    countryListEl.innerHTML = '';
+
+    if (!q) {
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'country-opt' + (!globalCountry ? ' selected' : '');
+      allBtn.setAttribute('role', 'option');
+      allBtn.setAttribute('aria-selected', String(!globalCountry));
+      allBtn.innerHTML =
+        `<span class="country-opt-code">সব</span>` +
+        `<span class="country-opt-name">${globalRegion ? 'এই অঞ্চলের সব দেশ' : 'সব দেশ'}</span>` +
+        `<span class="country-opt-count">${bnDigits(availableCountries.length)}</span>` +
+        (!globalCountry ? `<span class="country-opt-check" aria-hidden="true">✓</span>` : '');
+      allBtn.addEventListener('click', async () => {
+        globalCountry = '';
+        closeCountryPopover();
+        updateCountryTrigger();
+        await refreshVisible(true);
+      });
+      countryListEl.appendChild(allBtn);
+    }
+
+    for (const c of availableCountries) {
+      if (q && !c.label.toLowerCase().includes(q) && !c.code.toLowerCase().includes(q)) {
+        continue;
+      }
+      const isSel = globalCountry === c.code;
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'country-opt' + (isSel ? ' selected' : '');
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('aria-selected', String(isSel));
+      opt.innerHTML =
+        `<span class="country-opt-code">${c.code}</span>` +
+        `<span class="country-opt-name">${c.label}</span>` +
+        `<span class="country-opt-count">${bnDigits(c.count)}</span>` +
+        (isSel ? `<span class="country-opt-check" aria-hidden="true">✓</span>` : '');
+      opt.addEventListener('click', async () => {
+        globalCountry = c.code;
+        closeCountryPopover();
+        updateCountryTrigger();
+        await refreshVisible(true);
+      });
+      countryListEl.appendChild(opt);
+    }
+  }
+
+  function openCountryPopover() {
+    countryPopoverOpen = true;
+    countryPopover.classList.remove('hidden');
+    countryTrigger.setAttribute('aria-expanded', 'true');
+    countrySearchInput.value = '';
+    renderCountryOptions('');
+    requestAnimationFrame(() => countrySearchInput.focus());
+  }
+
+  function closeCountryPopover() {
+    if (!countryPopoverOpen) return;
+    countryPopoverOpen = false;
+    countryPopover.classList.add('hidden');
+    countryTrigger.setAttribute('aria-expanded', 'false');
+  }
+
+  countryTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (countryPopoverOpen) closeCountryPopover();
+    else openCountryPopover();
+  });
+
+  countrySearchInput.addEventListener('input', () => {
+    renderCountryOptions(countrySearchInput.value);
+  });
+
+  countrySearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCountryPopover();
+      countryTrigger.focus();
+    } else if (e.key === 'Enter') {
+      const first = countryListEl.querySelector('.country-opt');
+      if (first) {
+        e.preventDefault();
+        first.click();
+      }
+    }
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (countryPopoverOpen && !countryPickerWrap.contains(e.target)) {
+      closeCountryPopover();
+    }
+  });
+
   function renderGlobalFacets(facets) {
     globalFilterBar.classList.toggle('hidden', !globalMode);
     if (!globalMode || !facets) return;
 
     // 1. Update live per-category counts on Global sidebar
     const counts = facets.category_counts || {};
-    for (const btn of categoryBar.children) {
+    for (const btn of categoryBar.querySelectorAll('.cat-btn')) {
       const countEl = btn._countEl;
       if (!countEl) continue;
       const n = counts[btn.dataset.category] || 0;
@@ -202,42 +388,28 @@
       pill.addEventListener('click', async () => {
         globalRegion = reg.id;
         globalCountry = '';
-        countrySelectEl.value = '';
+        closeCountryPopover();
         await refreshVisible(true);
       });
       regionPillsEl.appendChild(pill);
     }
 
-    // 3. Update Country dropdown only when countries/counts changed
+    // 3. Update custom dark glass Country picker when list changes
     const countries = facets.countries || [];
     const sig = globalRegion + '|' + countries.map((c) => c.code + ':' + c.count).join(',');
     if (sig !== lastCountriesSig) {
       lastCountriesSig = sig;
-      countrySelectEl.innerHTML = '';
-      const allOpt = document.createElement('option');
-      allOpt.value = '';
-      allOpt.textContent = globalRegion ? 'এই অঞ্চলের সব দেশ' : `সব দেশ (${bnDigits(countries.length)}টি)`;
-      countrySelectEl.appendChild(allOpt);
-      for (const c of countries) {
-        const opt = document.createElement('option');
-        opt.value = c.code;
-        opt.textContent = `${c.label} · ${bnDigits(c.count)}`;
-        countrySelectEl.appendChild(opt);
+      availableCountries = countries;
+      if (countryPopoverOpen) {
+        renderCountryOptions(countrySearchInput.value);
       }
     }
-    if (countrySelectEl.value !== globalCountry) {
-      countrySelectEl.value = globalCountry;
-    }
+    updateCountryTrigger();
   }
-
-  countrySelectEl.addEventListener('change', async () => {
-    globalCountry = countrySelectEl.value || '';
-    await refreshVisible(true);
-  });
 
   function updateSidebarSelection() {
     const activeTab = query ? GUIDE_ALL : currentTab;
-    for (const btn of categoryBar.children) {
+    for (const btn of categoryBar.querySelectorAll('.cat-btn')) {
       btn.classList.toggle('selected', btn.dataset.category === activeTab);
     }
   }
@@ -249,6 +421,7 @@
       searchInput.value = '';
       query = '';
       clearSearchBtn.classList.add('hidden');
+      searchKbd.classList.remove('hidden');
     }
     updateSidebarSelection();
     // Prioritize in background without blocking immediate category render
@@ -256,7 +429,13 @@
     await refreshVisible(true);
   }
 
+  async function setGlobalMode(enable) {
+    if (Boolean(enable) === globalMode) return;
+    await toggleGlobalMode();
+  }
+
   async function toggleGlobalMode() {
+    closeCountryPopover();
     if (!globalMode) {
       // Save current local state before entering Global Mode
       savedLocalState = {
@@ -272,9 +451,7 @@
       searchInput.value = '';
       searchInput.placeholder = 'চ্যানেল বা দেশ খুঁজুন';
       clearSearchBtn.classList.add('hidden');
-      globeBtn.classList.add('active');
-      globeBtn.setAttribute('aria-pressed', 'true');
-      globeBtn.title = 'আগের চ্যানেলে ফিরুন';
+      searchKbd.classList.remove('hidden');
       globalFilterBar.classList.remove('hidden');
       const st = await invoke('set_global_mode', { enabled: true });
       if (st) repoStatus = st;
@@ -291,9 +468,7 @@
       searchInput.value = query;
       searchInput.placeholder = 'চ্যানেল খুঁজুন';
       clearSearchBtn.classList.toggle('hidden', query.length === 0);
-      globeBtn.classList.remove('active');
-      globeBtn.setAttribute('aria-pressed', 'false');
-      globeBtn.title = 'বিশ্ব চ্যানেল (iptv-org)';
+      searchKbd.classList.toggle('hidden', query.length > 0);
       globalFilterBar.classList.add('hidden');
       const st = await invoke('set_global_mode', { enabled: false });
       if (st) repoStatus = st;
@@ -305,7 +480,8 @@
     }
   }
 
-  globeBtn.addEventListener('click', toggleGlobalMode);
+  localModeBtn.addEventListener('click', () => setGlobalMode(false));
+  globeBtn.addEventListener('click', () => setGlobalMode(true));
 
   // ---------- Incremental Grid Rendering (Preserves Scroll, Focus & Logos) ----------
   async function refreshVisible(resetScroll = false) {
@@ -366,33 +542,22 @@
     tile.setAttribute('role', 'listitem');
     tile.dataset.url = ch.url;
 
-    const top = document.createElement('div');
-    top.className = 'tile-top';
+    const meta = document.createElement('div');
+    meta.className = 'tile-meta';
+
+    const metaLeft = document.createElement('div');
+    metaLeft.className = 'tile-meta-left';
 
     const num = document.createElement('span');
-    num.className = 'tile-num hidden';
+    num.className = 'tile-num';
 
     const ccBadge = document.createElement('span');
     ccBadge.className = 'tile-cc hidden';
 
-    const fallback = document.createElement('span');
-    fallback.className = 'tile-fallback';
+    const qualBadge = document.createElement('span');
+    qualBadge.className = 'tile-qual hidden';
 
-    const logo = document.createElement('img');
-    logo.className = 'tile-logo';
-    logo.alt = '';
-    logo.decoding = 'async';
-    logo.addEventListener('load', () => {
-      if (!logo.getAttribute('src')) return;
-      fallback.classList.add('hidden');
-      num.classList.remove('hidden');
-      logo.classList.add('loaded');
-    });
-    logo.addEventListener('error', () => {
-      logo.classList.remove('loaded');
-      num.classList.add('hidden');
-      fallback.classList.remove('hidden');
-    });
+    metaLeft.append(num, ccBadge, qualBadge);
 
     const star = document.createElement('button');
     star.type = 'button';
@@ -405,12 +570,43 @@
       toggleFavoriteForUrl(tile.dataset.url);
     });
 
-    top.append(num, ccBadge, fallback, logo, star);
+    meta.append(metaLeft, star);
+
+    const stage = document.createElement('div');
+    stage.className = 'tile-stage';
+
+    const logoPad = document.createElement('div');
+    logoPad.className = 'tile-logo-pad';
+
+    const fallback = document.createElement('span');
+    fallback.className = 'tile-fallback';
+
+    const logo = document.createElement('img');
+    logo.className = 'tile-logo';
+    logo.alt = '';
+    logo.decoding = 'async';
+    logo.addEventListener('load', () => {
+      if (!logo.getAttribute('src')) return;
+      fallback.classList.add('hidden');
+      logo.classList.add('loaded');
+    });
+    logo.addEventListener('error', () => {
+      logo.classList.remove('loaded');
+      fallback.classList.remove('hidden');
+    });
+
+    const playBadge = document.createElement('span');
+    playBadge.className = 'tile-play-badge';
+    playBadge.setAttribute('aria-hidden', 'true');
+    playBadge.innerHTML = PLAY_SVG;
+
+    logoPad.append(fallback, logo);
+    stage.append(meta, logoPad, playBadge);
 
     const name = document.createElement('div');
     name.className = 'tile-name';
 
-    tile.append(top, name);
+    tile.append(stage, name);
 
     tile.addEventListener('click', () => {
       const idx = rows.findIndex((r) => r.url === tile.dataset.url);
@@ -433,22 +629,41 @@
       }
     });
 
-    tile._refs = { num, ccBadge, fallback, logo, star, name, logoUrl: null };
+    tile._refs = { num, ccBadge, qualBadge, fallback, logo, star, name, logoUrl: null };
     return tile;
   }
 
   function updateTileNode(tile, ch, index) {
     const refs = tile._refs;
     const digits = bnDigits(index + 1);
+    const parsed = parseChannelDisplay(ch.title);
+
     if (refs.num.textContent !== digits) refs.num.textContent = digits;
-    if (refs.fallback.textContent !== digits) refs.fallback.textContent = digits;
-    if (refs.name.textContent !== ch.title) refs.name.textContent = ch.title;
+    if (refs.name.textContent !== parsed.clean) refs.name.textContent = parsed.clean;
+    if (tile.title !== ch.title) tile.title = ch.title;
+
+    const fbText = parsed.clean
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => Array.from(w)[0] || '')
+      .join('')
+      .toUpperCase() || digits;
+    if (refs.fallback.textContent !== fbText) refs.fallback.textContent = fbText;
 
     if (globalMode && ch.country) {
       if (refs.ccBadge.textContent !== ch.country) refs.ccBadge.textContent = ch.country;
       refs.ccBadge.classList.remove('hidden');
     } else {
       refs.ccBadge.classList.add('hidden');
+    }
+
+    if (parsed.quality) {
+      if (refs.qualBadge.textContent !== parsed.quality) refs.qualBadge.textContent = parsed.quality;
+      refs.qualBadge.classList.toggle('hd', parsed.isHd);
+      refs.qualBadge.classList.remove('hidden');
+    } else {
+      refs.qualBadge.classList.add('hidden');
     }
 
     refs.star.classList.toggle('fav', !!ch.favorite);
@@ -459,13 +674,11 @@
       refs.logoUrl = wantedLogo;
       if (wantedLogo) {
         refs.logo.classList.remove('loaded');
-        refs.num.classList.add('hidden');
         refs.fallback.classList.remove('hidden');
         refs.logo.src = logoProxyUrl(wantedLogo);
       } else {
         refs.logo.removeAttribute('src');
         refs.logo.classList.remove('loaded');
-        refs.num.classList.add('hidden');
         refs.fallback.classList.remove('hidden');
       }
     }
@@ -534,13 +747,20 @@
 
   function renderHeaderAndEmpty() {
     const baseLabel = recovery ? 'যাচাই হয়নি' : query ? 'খোঁজের ফল' : currentTab;
-    const label = globalMode ? `বিশ্ব · ${baseLabel}` : baseLabel;
-    const suffix = repoStatus.offline
-      ? '  ইন্টারনেট নেই'
-      : repoStatus.scanning
-        ? '  যাচাই চলছে…'
-        : '';
-    summaryEl.textContent = `${label}  ·  ${bnDigits(rows.length)}টি${suffix}`;
+    summaryEl.textContent = baseLabel;
+    summaryCountEl.textContent = `${bnDigits(rows.length)}টি`;
+
+    if (repoStatus.offline) {
+      summaryLiveText.textContent = 'ইন্টারনেট নেই';
+      summaryLiveChip.classList.add('offline');
+      summaryLiveChip.classList.remove('hidden');
+    } else if (repoStatus.scanning) {
+      summaryLiveText.textContent = 'যাচাই চলছে';
+      summaryLiveChip.classList.remove('offline');
+      summaryLiveChip.classList.remove('hidden');
+    } else {
+      summaryLiveChip.classList.add('hidden');
+    }
 
     // Show separate checking log bars for Local vs Global mode
     localLogBar.classList.toggle('hidden', globalMode);
@@ -585,6 +805,7 @@
   searchInput.addEventListener('input', async () => {
     const val = searchInput.value;
     clearSearchBtn.classList.toggle('hidden', val.length === 0);
+    searchKbd.classList.toggle('hidden', val.length > 0);
     query = val.trim();
     updateSidebarSelection();
     await refreshVisible(true);
@@ -594,6 +815,7 @@
     searchInput.value = '';
     query = '';
     clearSearchBtn.classList.add('hidden');
+    searchKbd.classList.remove('hidden');
     updateSidebarSelection();
     await refreshVisible(true);
     searchInput.focus();
@@ -827,9 +1049,10 @@
     currentChannel = ch;
     destroyStream(false);
 
-    playerNowTitle.textContent = `${bnDigits(playIndex + 1)}.  ${ch.title}`;
-    showBanner(`${bnDigits(playIndex + 1)}.  ${ch.title}`);
-    showPlayerStatus(`${ch.title} চালু হচ্ছে…`);
+    const displayTitle = parseChannelDisplay(ch.title).clean;
+    playerNowTitle.textContent = `${bnDigits(playIndex + 1)}.  ${displayTitle}`;
+    showBanner(`${bnDigits(playIndex + 1)}.  ${displayTitle}`);
+    showPlayerStatus(`${displayTitle} চালু হচ্ছে…`);
 
     const proxied = streamProxyUrl(ch.url);
     const isHlsCandidate = /\.m3u8?(\?|$)/i.test(ch.url) || !/\.(mp4|webm|mkv)(\?|$)/i.test(ch.url);
@@ -947,9 +1170,10 @@
     const target = playList[playIndex];
 
     // Instant 0ms visual feedback on every Up/Down press
-    playerNowTitle.textContent = `${bnDigits(playIndex + 1)}.  ${target.title}`;
-    showBanner(`${bnDigits(playIndex + 1)}.  ${target.title}`);
-    showPlayerStatus(`${target.title} চালু হচ্ছে…`);
+    const targetTitle = parseChannelDisplay(target.title).clean;
+    playerNowTitle.textContent = `${bnDigits(playIndex + 1)}.  ${targetTitle}`;
+    showBanner(`${bnDigits(playIndex + 1)}.  ${targetTitle}`);
+    showPlayerStatus(`${targetTitle} চালু হচ্ছে…`);
 
     const now = Date.now();
     const elapsed = now - lastZapAt;
@@ -1152,24 +1376,33 @@
       return;
     }
 
-    if (document.activeElement === searchInput) {
+    if (document.activeElement === searchInput || document.activeElement === countrySearchInput) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (searchInput.value) clearSearchBtn.click();
-        else searchInput.blur();
+        if (document.activeElement === countrySearchInput) {
+          closeCountryPopover();
+          countryTrigger.focus();
+        } else if (searchInput.value) {
+          clearSearchBtn.click();
+        } else {
+          searchInput.blur();
+        }
       }
       return;
     }
 
     if (e.key === 'Escape') {
-      if (query) {
+      if (countryPopoverOpen) {
+        e.preventDefault();
+        closeCountryPopover();
+      } else if (query) {
         e.preventDefault();
         clearSearchBtn.click();
       } else if (globalMode && (globalCountry || globalRegion)) {
         e.preventDefault();
         globalCountry = '';
         globalRegion = '';
-        countrySelectEl.value = '';
+        updateCountryTrigger();
         await refreshVisible(true);
       } else if (currentTab !== GUIDE_ALL || recovery) {
         e.preventDefault();
@@ -1185,7 +1418,7 @@
       e.preventDefault();
       await toggleGlobalMode();
     } else if (document.activeElement && categoryBar.contains(document.activeElement)) {
-      const cats = Array.from(categoryBar.children);
+      const cats = Array.from(categoryBar.querySelectorAll('.cat-btn'));
       const idx = cats.indexOf(document.activeElement);
       if (e.key === 'ArrowDown') {
         e.preventDefault();
