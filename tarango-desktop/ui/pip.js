@@ -26,11 +26,16 @@
   let isGlobal = false;
   let current = null;
   let backups = [];
+  let backupsPromise = null;
   let hls = null;
+  let isDirectVideo = false;
   let pinned = true;
   let playToken = 0;
   let failed = false;
   let controlsTimer = null;
+  let prewarmTimer = null;
+  let zapDebounceTimer = null;
+  let lastZapAt = 0;
 
   function bnDigits(n) {
     return String(n).replace(/[0-9]/g, (d) => String.fromCharCode(0x09E6 + Number(d)));
@@ -57,32 +62,70 @@
     }, 2500);
   }
 
-  function destroyStream() {
+  function prewarmNeighbors() {
+    if (channels.length < 2) return;
+    const n = channels.length;
+    const currentUrl = channels[index] ? channels[index].url : null;
+    const urls = [];
+    for (const off of [1, -1, 2, -2]) {
+      const ch = channels[(index + off + n) % n];
+      if (ch && ch.url && ch.url !== currentUrl && !urls.includes(ch.url)) {
+        urls.push(ch.url);
+      }
+    }
+    if (urls.length > 0) {
+      invoke('prewarm_channels', { urls }).catch(() => {});
+    }
+  }
+
+  function resetPrewarmLoop() {
+    clearInterval(prewarmTimer);
+    prewarmNeighbors();
+    prewarmTimer = setInterval(prewarmNeighbors, 5000);
+  }
+
+  function cleanupTimers() {
+    clearInterval(prewarmTimer);
+    prewarmTimer = null;
+    clearTimeout(zapDebounceTimer);
+    backupsPromise = null;
+  }
+
+  function destroyStream(hardReset = false) {
     if (hls) {
       hls.destroy();
       hls = null;
     }
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-  }
-
-  async function playCurrent() {
-    if (!channels.length) return;
-    const ch = channels[index];
-    try {
-      backups = await invoke('get_backups', { url: ch.url, key: ch.key, global: isGlobal });
-    } catch (_) {
-      backups = [];
+    if (hardReset || isDirectVideo) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      isDirectVideo = false;
     }
-    startStream(ch);
   }
 
-  function startStream(ch) {
+  function playCurrent() {
+    if (!channels.length) return;
+    clearTimeout(zapDebounceTimer);
+    const ch = channels[index];
     const token = ++playToken;
+    backups = [];
+    backupsPromise = invoke('get_backups', { url: ch.url, key: ch.key, global: isGlobal })
+      .then((list) => {
+        if (token === playToken) {
+          backups = Array.isArray(list) ? list : [];
+        }
+        return backups;
+      })
+      .catch(() => []);
+    startStream(ch, token);
+    resetPrewarmLoop();
+  }
+
+  function startStream(ch, token = ++playToken) {
     failed = false;
     current = ch;
-    destroyStream();
+    destroyStream(false);
 
     titleEl.textContent = `${bnDigits(index + 1)}. ${ch.title}`;
     statusEl.textContent = `${ch.title} চালু হচ্ছে…`;
@@ -92,12 +135,26 @@
     const isHls = /\.m3u8?(\?|$)/i.test(ch.url) || !/\.(mp4|webm|mkv)(\?|$)/i.test(ch.url);
 
     if (isHls && window.Hls && window.Hls.isSupported()) {
+      let startedOnce = false;
       hls = new window.Hls({
         enableWorker: true,
-        maxBufferLength: 16,
-        backBufferLength: 8,
-        manifestLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 12000,
+        lowLatencyMode: true,
+        startLevel: 0,
+        testBandwidth: false,
+        startFragPrefetch: true,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 5,
+        maxBufferLength: 12,
+        maxMaxBufferLength: 24,
+        backBufferLength: 6,
+        abrEwmaDefaultEstimate: 5_000_000,
+        abrEwmaFastLive: 1.5,
+        abrEwmaSlowLive: 4.0,
+        manifestLoadingTimeOut: 6000,
+        levelLoadingTimeOut: 6000,
+        fragLoadingTimeOut: 8000,
+        manifestLoadingMaxRetry: 1,
+        fragLoadingMaxRetry: 2,
       });
       hls.on(window.Hls.Events.ERROR, (_e, data) => {
         if (token !== playToken) return;
@@ -107,6 +164,7 @@
           } else if (data.details === window.Hls.ErrorDetails.MANIFEST_PARSING_ERROR) {
             hls.destroy();
             hls = null;
+            isDirectVideo = true;
             video.src = proxied;
             video.play().catch(() => {});
           } else {
@@ -120,17 +178,30 @@
         if (token !== playToken) return;
         video.play().catch(() => {});
       });
+      hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
+        if (startedOnce || token !== playToken) return;
+        startedOnce = true;
+        if (video.paused) video.play().catch(() => {});
+      });
     } else {
+      isDirectVideo = true;
       video.src = proxied;
       video.play().catch(() => {});
     }
   }
 
-  function onUnavailable(token) {
+  async function onUnavailable(token) {
     if (token !== playToken) return;
     if (current) invoke('playback_failure', { url: current.url, global: isGlobal });
+    if (backups.length === 0 && backupsPromise) {
+      try {
+        await backupsPromise;
+      } catch (_) {}
+      backupsPromise = null;
+      if (token !== playToken) return;
+    }
     if (backups.length > 0) {
-      startStream(backups.shift());
+      startStream(backups.shift(), ++playToken);
       return;
     }
     failed = true;
@@ -138,16 +209,32 @@
     statusEl.classList.remove('hidden');
   }
 
-  function prevChannel() {
+  function zapChannel(delta) {
     if (!channels.length) return;
-    index = (index - 1 + channels.length) % channels.length;
-    playCurrent();
+    index = (index + delta + channels.length) % channels.length;
+    const ch = channels[index];
+    titleEl.textContent = `${bnDigits(index + 1)}. ${ch.title}`;
+    statusEl.textContent = `${ch.title} চালু হচ্ছে…`;
+    statusEl.classList.remove('hidden');
+
+    const now = Date.now();
+    const elapsed = now - lastZapAt;
+    lastZapAt = now;
+
+    clearTimeout(zapDebounceTimer);
+    if (elapsed > 140) {
+      playCurrent();
+    } else {
+      zapDebounceTimer = setTimeout(() => playCurrent(), 110);
+    }
+  }
+
+  function prevChannel() {
+    zapChannel(-1);
   }
 
   function nextChannel() {
-    if (!channels.length) return;
-    index = (index + 1) % channels.length;
-    playCurrent();
+    zapChannel(1);
   }
 
   function applySession(session) {
@@ -155,6 +242,7 @@
     channels = session.channels;
     index = Math.max(0, Math.min(session.index || 0, channels.length - 1));
     isGlobal = !!session.global;
+    lastZapAt = 0;
     video.volume = typeof session.volume === 'number' ? session.volume : 1;
     video.muted = !!session.muted;
     volSlider.value = String(Math.round(video.volume * 100));
@@ -194,11 +282,13 @@
   });
   btnMinMain.addEventListener('click', () => invoke('minimize_main_window'));
   btnRestore.addEventListener('click', () => {
-    destroyStream();
+    cleanupTimers();
+    destroyStream(true);
     invoke('restore_from_pip', { index, volume: video.volume, muted: video.muted });
   });
   btnClose.addEventListener('click', () => {
-    destroyStream();
+    cleanupTimers();
+    destroyStream(true);
     invoke('close_pip');
   });
   btnPrev.addEventListener('click', prevChannel);
@@ -223,11 +313,13 @@
     showControls();
     if (e.key === 'Escape') {
       e.preventDefault();
-      destroyStream();
+      cleanupTimers();
+      destroyStream(true);
       invoke('close_pip');
     } else if (e.key === 'r' || e.key === 'R') {
       e.preventDefault();
-      destroyStream();
+      cleanupTimers();
+      destroyStream(true);
       invoke('restore_from_pip', { index, volume: video.volume, muted: video.muted });
     } else if (e.key === ' ') {
       e.preventDefault();

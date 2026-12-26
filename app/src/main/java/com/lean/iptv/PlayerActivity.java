@@ -117,7 +117,7 @@ public class PlayerActivity extends AppCompatActivity {
                 .setUserAgent(StreamProbe.AGENT);
 
         DefaultLoadControl buffer = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(6000, 18000, 1500, 3000)
+                .setBufferDurationsMs(4000, 16000, 500, 1500)
                 .setTargetBufferBytes(12 * 1024 * 1024)
                 .build();
         player = new ExoPlayer.Builder(this)

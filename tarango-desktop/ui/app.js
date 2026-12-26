@@ -90,12 +90,17 @@
   let playIsGlobal = false;
   let currentChannel = null;
   let backupQueue = [];
+  let backupsPromise = null;
   let playFailed = false;
   let hls = null;
+  let isDirectVideo = false;
   let bannerTimer = null;
   let numberBuffer = '';
   let numberTimer = null;
   let controlsTimer = null;
+  let prewarmTimer = null;
+  let zapDebounceTimer = null;
+  let lastZapAt = 0;
   let playToken = 0;
 
   // ---------- Helpers ----------
@@ -674,12 +679,35 @@
   });
 
   // ---------- Main Player + Detached PiP Pop-Up Viewer ----------
+  function prewarmNeighbors() {
+    if (!playing || playList.length < 2) return;
+    const n = playList.length;
+    const currentUrl = playList[playIndex] ? playList[playIndex].url : null;
+    const urls = [];
+    for (const off of [1, -1, 2, -2]) {
+      const ch = playList[(playIndex + off + n) % n];
+      if (ch && ch.url && ch.url !== currentUrl && !urls.includes(ch.url)) {
+        urls.push(ch.url);
+      }
+    }
+    if (urls.length > 0) {
+      invoke('prewarm_channels', { urls }).catch(() => {});
+    }
+  }
+
+  function resetPrewarmLoop() {
+    clearInterval(prewarmTimer);
+    prewarmNeighbors();
+    prewarmTimer = setInterval(prewarmNeighbors, 5000);
+  }
+
   function openPlayer(index, customList = null, isGlobal = globalMode) {
     const sourceList = customList || rows;
     if (!sourceList || sourceList.length === 0) return;
     playList = sourceList.slice();
     playIndex = Math.max(0, Math.min(index, playList.length - 1));
     playIsGlobal = isGlobal;
+    lastZapAt = 0;
     playing = true;
     invoke('set_playback_active', { active: true });
     playerOverlay.classList.remove('hidden');
@@ -694,10 +722,14 @@
     clearTimeout(bannerTimer);
     clearTimeout(numberTimer);
     clearTimeout(controlsTimer);
+    clearTimeout(zapDebounceTimer);
+    clearInterval(prewarmTimer);
+    prewarmTimer = null;
+    backupsPromise = null;
     setCursorHidden(false);
     numberBuffer = '';
     numberEntry.classList.add('hidden');
-    destroyStream();
+    destroyStream(true);
 
     try {
       const win = getCurrentWindow();
@@ -727,10 +759,14 @@
     clearTimeout(bannerTimer);
     clearTimeout(numberTimer);
     clearTimeout(controlsTimer);
+    clearTimeout(zapDebounceTimer);
+    clearInterval(prewarmTimer);
+    prewarmTimer = null;
+    backupsPromise = null;
     setCursorHidden(false);
     numberBuffer = '';
     numberEntry.classList.add('hidden');
-    destroyStream();
+    destroyStream(true);
 
     try {
       const win = getCurrentWindow();
@@ -748,36 +784,48 @@
     }
   }
 
-  function destroyStream() {
+  function destroyStream(hardReset = false) {
     if (hls) {
       hls.destroy();
       hls = null;
     }
-    playerVideo.pause();
-    playerVideo.removeAttribute('src');
-    playerVideo.load();
-  }
-
-  async function playCurrent() {
-    if (!playing || playList.length === 0) return;
-    const selected = playList[playIndex];
-    try {
-      backupQueue = await invoke('get_backups', {
-        url: selected.url,
-        key: selected.key,
-        global: playIsGlobal,
-      });
-    } catch (_) {
-      backupQueue = [];
+    if (hardReset || isDirectVideo) {
+      playerVideo.pause();
+      playerVideo.removeAttribute('src');
+      playerVideo.load();
+      isDirectVideo = false;
     }
-    startChannelStream(selected);
   }
 
-  function startChannelStream(ch) {
+  function playCurrent() {
+    if (!playing || playList.length === 0) return;
+    clearTimeout(zapDebounceTimer);
+    const selected = playList[playIndex];
     const token = ++playToken;
+    backupQueue = [];
+
+    // Fetch backup stream URLs in parallel — never block playback start on IPC!
+    backupsPromise = invoke('get_backups', {
+      url: selected.url,
+      key: selected.key,
+      global: playIsGlobal,
+    })
+      .then((list) => {
+        if (token === playToken) {
+          backupQueue = Array.isArray(list) ? list : [];
+        }
+        return backupQueue;
+      })
+      .catch(() => []);
+
+    startChannelStream(selected, token);
+    resetPrewarmLoop();
+  }
+
+  function startChannelStream(ch, token = ++playToken) {
     playFailed = false;
     currentChannel = ch;
-    destroyStream();
+    destroyStream(false);
 
     playerNowTitle.textContent = `${bnDigits(playIndex + 1)}.  ${ch.title}`;
     showBanner(`${bnDigits(playIndex + 1)}.  ${ch.title}`);
@@ -787,14 +835,24 @@
     const isHlsCandidate = /\.m3u8?(\?|$)/i.test(ch.url) || !/\.(mp4|webm|mkv)(\?|$)/i.test(ch.url);
 
     if (isHlsCandidate && window.Hls && window.Hls.isSupported()) {
+      let startedOnce = false;
       hls = new window.Hls({
         enableWorker: true,
-        lowLatencyMode: false,
-        maxBufferLength: 18,
-        backBufferLength: 10,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 12000,
+        lowLatencyMode: true,
+        startLevel: 0,
+        testBandwidth: false,
+        startFragPrefetch: true,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 5,
+        maxBufferLength: 12,
+        maxMaxBufferLength: 24,
+        backBufferLength: 6,
+        abrEwmaDefaultEstimate: 5_000_000,
+        abrEwmaFastLive: 1.5,
+        abrEwmaSlowLive: 4.0,
+        manifestLoadingTimeOut: 6000,
+        levelLoadingTimeOut: 6000,
+        fragLoadingTimeOut: 8000,
         manifestLoadingMaxRetry: 1,
         fragLoadingMaxRetry: 2,
       });
@@ -822,6 +880,13 @@
         if (token !== playToken) return;
         playerVideo.play().catch(() => {});
       });
+      hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
+        if (startedOnce || token !== playToken || !playing) return;
+        startedOnce = true;
+        if (playerVideo.paused) {
+          playerVideo.play().catch(() => {});
+        }
+      });
     } else {
       playDirectVideo(proxied, token);
     }
@@ -829,6 +894,7 @@
 
   function playDirectVideo(url, token) {
     if (token !== playToken) return;
+    isDirectVideo = true;
     playerVideo.src = url;
     playerVideo.play().catch(() => {});
   }
@@ -854,30 +920,59 @@
     handleStreamUnavailable(playToken);
   });
 
-  function handleStreamUnavailable(token) {
+  async function handleStreamUnavailable(token) {
     if (token !== playToken || !playing) return;
     if (currentChannel) {
       invoke('playback_failure', { url: currentChannel.url, global: playIsGlobal });
     }
+    if (backupQueue.length === 0 && backupsPromise) {
+      try {
+        await backupsPromise;
+      } catch (_) {}
+      backupsPromise = null;
+      if (token !== playToken || !playing) return;
+    }
     if (backupQueue.length > 0) {
       const nextBackup = backupQueue.shift();
-      startChannelStream(nextBackup);
+      startChannelStream(nextBackup, ++playToken);
       return;
     }
     playFailed = true;
     showPlayerStatus('চ্যানেলটি এখন চলছে না। আবার চেষ্টা করতে এখানে বা OK চাপুন।');
   }
 
-  function nextChannel() {
+  function zapChannel(delta) {
     if (playList.length === 0) return;
-    playIndex = (playIndex + 1) % playList.length;
-    playCurrent();
+    playIndex = (playIndex + delta + playList.length) % playList.length;
+    const target = playList[playIndex];
+
+    // Instant 0ms visual feedback on every Up/Down press
+    playerNowTitle.textContent = `${bnDigits(playIndex + 1)}.  ${target.title}`;
+    showBanner(`${bnDigits(playIndex + 1)}.  ${target.title}`);
+    showPlayerStatus(`${target.title} চালু হচ্ছে…`);
+
+    const now = Date.now();
+    const elapsed = now - lastZapAt;
+    lastZapAt = now;
+
+    clearTimeout(zapDebounceTimer);
+    if (elapsed > 140) {
+      // Single zap: load immediately (0ms delay), hitting Rust RAM pre-warm cache
+      playCurrent();
+    } else {
+      // Rapid multi-channel surfing: coalesce until tapping pauses (110ms)
+      zapDebounceTimer = setTimeout(() => {
+        if (playing) playCurrent();
+      }, 110);
+    }
+  }
+
+  function nextChannel() {
+    zapChannel(1);
   }
 
   function prevChannel() {
-    if (playList.length === 0) return;
-    playIndex = (playIndex - 1 + playList.length) % playList.length;
-    playCurrent();
+    zapChannel(-1);
   }
 
   function showBanner(text) {

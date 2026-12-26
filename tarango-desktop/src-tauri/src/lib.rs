@@ -206,6 +206,11 @@ fn get_backups(
     state.repo_for(global).backups(&url, &key)
 }
 
+#[tauri::command]
+fn prewarm_channels(state: State<'_, AppState>, urls: Vec<String>) {
+    state.proxy.prewarm_channels(&state.runtime, urls);
+}
+
 // ---------- Picture-in-Picture Pop-Up Viewer commands ----------
 
 #[tauri::command]
@@ -383,6 +388,7 @@ pub fn run() {
             playback_success,
             playback_failure,
             get_backups,
+            prewarm_channels,
             open_pip,
             get_pip_bootstrap,
             restore_from_pip,
