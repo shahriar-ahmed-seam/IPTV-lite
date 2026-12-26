@@ -20,6 +20,7 @@ pub struct Record {
     pub name: String,
     pub group: String,
     pub logo: Option<String>,
+    pub country: String,
     pub state: i32,
     pub last_verified_at: i64,
     pub last_checked_at: i64,
@@ -36,6 +37,7 @@ impl Record {
             name: c.name.clone(),
             group: c.group.clone(),
             logo: c.logo.clone(),
+            country: c.country.clone(),
             state,
             last_verified_at: if state == STATE_VERIFIED { now } else { 0 },
             last_checked_at: now,
@@ -55,7 +57,13 @@ impl Record {
     }
 
     pub fn to_channel(&self) -> Channel {
-        Channel::new(&self.name, &self.url, &self.group, self.logo.clone())
+        Channel::new_with_country(
+            &self.name,
+            &self.url,
+            &self.group,
+            self.logo.clone(),
+            &self.country,
+        )
     }
 
     pub fn update_metadata(&mut self, c: &Channel) -> bool {
@@ -67,6 +75,7 @@ impl Record {
             self.name = merged.name;
             self.group = merged.group;
             self.logo = merged.logo;
+            self.country = merged.country;
             true
         } else {
             false
@@ -118,7 +127,7 @@ impl ChannelCache {
                 continue;
             }
             out.push_str(&format!(
-                "{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}\n",
+                "{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}\n",
                 r.state,
                 r.last_verified_at,
                 r.last_checked_at,
@@ -130,6 +139,7 @@ impl ChannelCache {
                 clean(&r.name),
                 clean(&r.group),
                 clean(r.logo.as_deref().unwrap_or("")),
+                clean(&r.country),
             ));
         }
         out.push_str(FOOTER);
@@ -195,12 +205,14 @@ fn read_file(path: &Path) -> Option<Vec<Record>> {
         let name = p[8].to_string();
         let group = if p[9].is_empty() { "Other".to_string() } else { p[9].to_string() };
         let logo = if p[10].is_empty() { None } else { Some(p[10].to_string()) };
+        let country = p.get(11).copied().unwrap_or("").to_string();
 
         let rec = Record {
             url: url.clone(),
             name,
             group,
             logo,
+            country,
             state,
             last_verified_at,
             last_checked_at,
@@ -288,6 +300,7 @@ mod tests {
             name: "Somoy TV".into(),
             group: "News".into(),
             logo: Some("https://img/somoy.png".into()),
+            country: "BD".into(),
             state: STATE_VERIFIED,
             last_verified_at: 1000,
             last_checked_at: 1000,
@@ -304,6 +317,7 @@ mod tests {
             name: "BTV".into(),
             group: "Bangla".into(),
             logo: None,
+            country: "BD".into(),
             state: STATE_UNAVAILABLE,
             last_verified_at: 500,
             last_checked_at: 2000,

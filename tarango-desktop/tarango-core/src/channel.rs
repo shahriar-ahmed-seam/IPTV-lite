@@ -7,6 +7,8 @@ pub struct Channel {
     pub url: String,
     pub group: String,
     pub logo: Option<String>,
+    pub country: String,
+    pub region: String,
     pub title: String,
     pub key: String,
     pub topic: String,
@@ -22,6 +24,16 @@ impl Channel {
         group: impl Into<String>,
         logo: Option<String>,
     ) -> Self {
+        Self::new_with_country(name, url, group, logo, "")
+    }
+
+    pub fn new_with_country(
+        name: impl Into<String>,
+        url: impl Into<String>,
+        group: impl Into<String>,
+        logo: Option<String>,
+        country: impl Into<String>,
+    ) -> Self {
         let name = name.into();
         let url = url.into();
         let group_raw = group.into();
@@ -31,9 +43,29 @@ impl Channel {
             group_raw
         };
         let logo = logo.and_then(|l| if l.is_empty() { None } else { Some(l) });
+        let mut country = country.into().trim().to_uppercase();
+        if country == "GB" {
+            country = "UK".to_string();
+        }
+        let region = guide::region_for_country(&country).to_string();
         let title = guide::title(&name);
         let key = title.to_lowercase();
-        let search = format!("{} {}", guide::search_key(&name), guide::search_key(&title));
+
+        let mut search = format!("{} {}", guide::search_key(&name), guide::search_key(&title));
+        if !country.is_empty() {
+            let (_flag, en, bn) = guide::country_meta(&country);
+            search.push(' ');
+            search.push_str(&country.to_lowercase());
+            if !en.is_empty() {
+                search.push(' ');
+                search.push_str(&guide::search_key(en));
+            }
+            if !bn.is_empty() {
+                search.push(' ');
+                search.push_str(&guide::search_key(bn));
+            }
+        }
+
         let bangla = guide::is_bangla(&name, &group, &title);
         let topic = guide::topic(&name, &group).to_string();
         let global_topics = guide::global_topics(&name, &group)
@@ -46,6 +78,8 @@ impl Channel {
             url,
             group,
             logo,
+            country,
+            region,
             title,
             key,
             topic,
@@ -67,7 +101,7 @@ impl Channel {
         }
     }
 
-    /// Merge fresher metadata (better logo/group/name) for the same URL.
+    /// Merge fresher metadata (better logo/group/name/country) for the same URL.
     pub fn merge_metadata(&self, fresher: &Channel) -> Option<Channel> {
         if self.url != fresher.url {
             return None;
@@ -86,11 +120,26 @@ impl Channel {
             self.group.as_str()
         };
         let next_logo = fresher.logo.as_ref().or(self.logo.as_ref()).cloned();
+        let next_country = if !fresher.country.is_empty() {
+            fresher.country.as_str()
+        } else {
+            self.country.as_str()
+        };
 
-        if next_name == self.name && next_group == self.group && next_logo == self.logo {
+        if next_name == self.name
+            && next_group == self.group
+            && next_logo == self.logo
+            && next_country == self.country
+        {
             None
         } else {
-            Some(Channel::new(next_name, self.url.clone(), next_group, next_logo))
+            Some(Channel::new_with_country(
+                next_name,
+                self.url.clone(),
+                next_group,
+                next_logo,
+                next_country,
+            ))
         }
     }
 }

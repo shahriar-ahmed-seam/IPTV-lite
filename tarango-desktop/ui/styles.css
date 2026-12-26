@@ -79,15 +79,38 @@ html, body {
 }
 
 .sidebar.global-sidebar {
-  width: 156px;
+  width: 192px;
   gap: 4px;
   padding-right: 3px;
 }
 
 .sidebar.global-sidebar .cat-btn {
-  flex: 0 0 38px;
-  font-size: 14.5px;
+  flex: 0 0 36px;
+  font-size: 13.5px;
   padding: 0 10px;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cat-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #93B8D8;
+  background: rgba(103, 195, 255, 0.12);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cat-btn.selected .cat-count {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .sidebar.global-sidebar .cat-btn.selected {
@@ -378,6 +401,92 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* ---------- Global Region & Country Explore Bar ---------- */
+.global-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 36px;
+}
+
+.region-pills {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+
+.region-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.region-pill {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #102033;
+  border: 1.5px solid #243C57;
+  color: #C4D9EC;
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  outline: none;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.region-pill:hover,
+.region-pill:focus-visible {
+  background: #173654;
+  border-color: #67C3FF;
+  color: #FFFFFF;
+}
+
+.region-pill.active {
+  background: #164F78;
+  border-color: #67C3FF;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.region-pill-count {
+  font-size: 11px;
+  opacity: 0.82;
+}
+
+.country-select {
+  height: 32px;
+  min-width: 175px;
+  max-width: 235px;
+  flex-shrink: 0;
+  background: #102033;
+  border: 1.5px solid #275B8A;
+  border-radius: 10px;
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 0 10px;
+  outline: none;
+  cursor: pointer;
+}
+
+.country-select:focus {
+  border-color: #67C3FF;
+}
+
+.country-select option {
+  background: #111E2E;
+  color: #FFFFFF;
+}
+
 /* ---------- Channel Grid ---------- */
 .grid-stage {
   flex: 1;
@@ -457,6 +566,22 @@ html, body {
   font-size: 15px;
   color: var(--text-number);
   line-height: 1.2;
+}
+
+.tile-cc {
+  position: absolute;
+  left: 10px;
+  top: 30px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #93D3FF;
+  background: rgba(22, 79, 120, 0.55);
+  border: 1px solid rgba(103, 195, 255, 0.25);
+  padding: 1px 5px;
+  border-radius: 5px;
+  line-height: 1.25;
+  pointer-events: none;
 }
 
 .tile-fallback {

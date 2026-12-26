@@ -18,6 +18,9 @@
   const localLogText = document.getElementById('localLogText');
   const globalLogBar = document.getElementById('globalLogBar');
   const globalLogText = document.getElementById('globalLogText');
+  const globalFilterBar = document.getElementById('globalFilterBar');
+  const regionPillsEl = document.getElementById('regionPills');
+  const countrySelectEl = document.getElementById('countrySelect');
   const searchInput = document.getElementById('searchInput');
   const clearSearchBtn = document.getElementById('clearSearch');
   const globeBtn = document.getElementById('globeBtn');
@@ -55,6 +58,9 @@
   let localTabs = [];
   let globalTabs = [];
   let globalMode = false;
+  let globalRegion = '';
+  let globalCountry = '';
+  let lastCountriesSig = '';
   let currentTab = GUIDE_ALL;
   let query = '';
   let recovery = false;
@@ -144,14 +150,85 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cat-btn' + (category === currentTab ? ' selected' : '');
-      btn.textContent = category;
       btn.dataset.category = category;
       btn.title = category;
+
+      if (globalMode) {
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'cat-label';
+        labelSpan.textContent = category;
+        const countSpan = document.createElement('span');
+        countSpan.className = 'cat-count hidden';
+        btn.append(labelSpan, countSpan);
+        btn._countEl = countSpan;
+      } else {
+        btn.textContent = category;
+      }
+
       btn.addEventListener('click', () => selectTab(category, false));
       categoryBar.appendChild(btn);
     }
     categoryBar.scrollTop = 0;
   }
+
+  function renderGlobalFacets(facets) {
+    globalFilterBar.classList.toggle('hidden', !globalMode);
+    if (!globalMode || !facets) return;
+
+    // 1. Update live per-category counts on Global sidebar
+    const counts = facets.category_counts || {};
+    for (const btn of categoryBar.children) {
+      const countEl = btn._countEl;
+      if (!countEl) continue;
+      const n = counts[btn.dataset.category] || 0;
+      countEl.textContent = bnDigits(n);
+      countEl.classList.remove('hidden');
+    }
+
+    // 2. Render Region quick-filter pills
+    const regions = facets.regions || [];
+    regionPillsEl.innerHTML = '';
+    for (const reg of regions) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      const isActive = !globalCountry && globalRegion === reg.id;
+      pill.className = 'region-pill' + (isActive ? ' active' : '');
+      pill.innerHTML = `<span>${reg.label}</span><span class="region-pill-count">${bnDigits(reg.count)}</span>`;
+      pill.addEventListener('click', async () => {
+        globalRegion = reg.id;
+        globalCountry = '';
+        countrySelectEl.value = '';
+        await refreshVisible(true);
+      });
+      regionPillsEl.appendChild(pill);
+    }
+
+    // 3. Update Country dropdown only when countries/counts changed
+    const countries = facets.countries || [];
+    const sig = globalRegion + '|' + countries.map((c) => c.code + ':' + c.count).join(',');
+    if (sig !== lastCountriesSig) {
+      lastCountriesSig = sig;
+      countrySelectEl.innerHTML = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = globalRegion ? 'এই অঞ্চলের সব দেশ' : `সব দেশ (${bnDigits(countries.length)}টি)`;
+      countrySelectEl.appendChild(allOpt);
+      for (const c of countries) {
+        const opt = document.createElement('option');
+        opt.value = c.code;
+        opt.textContent = `${c.label} · ${bnDigits(c.count)}`;
+        countrySelectEl.appendChild(opt);
+      }
+    }
+    if (countrySelectEl.value !== globalCountry) {
+      countrySelectEl.value = globalCountry;
+    }
+  }
+
+  countrySelectEl.addEventListener('change', async () => {
+    globalCountry = countrySelectEl.value || '';
+    await refreshVisible(true);
+  });
 
   function updateSidebarSelection() {
     const activeTab = query ? GUIDE_ALL : currentTab;
@@ -188,10 +265,12 @@
       query = '';
       recovery = false;
       searchInput.value = '';
+      searchInput.placeholder = 'চ্যানেল বা দেশ খুঁজুন';
       clearSearchBtn.classList.add('hidden');
       globeBtn.classList.add('active');
       globeBtn.setAttribute('aria-pressed', 'true');
       globeBtn.title = 'আগের চ্যানেলে ফিরুন';
+      globalFilterBar.classList.remove('hidden');
       const st = await invoke('set_global_mode', { enabled: true });
       if (st) repoStatus = st;
       buildSidebar();
@@ -205,10 +284,12 @@
       query = savedLocalState.query;
       recovery = savedLocalState.recovery;
       searchInput.value = query;
+      searchInput.placeholder = 'চ্যানেল খুঁজুন';
       clearSearchBtn.classList.toggle('hidden', query.length === 0);
       globeBtn.classList.remove('active');
       globeBtn.setAttribute('aria-pressed', 'false');
       globeBtn.title = 'বিশ্ব চ্যানেল (iptv-org)';
+      globalFilterBar.classList.add('hidden');
       const st = await invoke('set_global_mode', { enabled: false });
       if (st) repoStatus = st;
       buildSidebar();
@@ -231,6 +312,8 @@
       query,
       recovery,
       global: reqGlobal,
+      region: reqGlobal ? globalRegion : '',
+      country: reqGlobal ? globalCountry : '',
     });
     // Drop stale responses if user switched category, search, or Global mode in-flight
     if (seq !== visibleReqSeq || reqGlobal !== globalMode) return;
@@ -238,6 +321,9 @@
     repoStatus = res.status || repoStatus;
     if (resetScroll) {
       renderedLimit = RENDER_CHUNK;
+    }
+    if (reqGlobal && res.facets) {
+      renderGlobalFacets(res.facets);
     }
     renderGrid(resetScroll);
     renderHeaderAndEmpty();
@@ -253,7 +339,7 @@
       const catalogChanged = st.total_catalog !== repoStatus.total_catalog;
       repoStatus = st;
       renderHeaderAndEmpty();
-      if (verifiedChanged || (recovery && catalogChanged) || (rows.length === 0 && st.verified_count > 0)) {
+      if (verifiedChanged || catalogChanged || (rows.length === 0 && st.verified_count > 0)) {
         await refreshVisible(false);
       }
     } catch (_) {}
@@ -280,6 +366,9 @@
 
     const num = document.createElement('span');
     num.className = 'tile-num hidden';
+
+    const ccBadge = document.createElement('span');
+    ccBadge.className = 'tile-cc hidden';
 
     const fallback = document.createElement('span');
     fallback.className = 'tile-fallback';
@@ -311,7 +400,7 @@
       toggleFavoriteForUrl(tile.dataset.url);
     });
 
-    top.append(num, fallback, logo, star);
+    top.append(num, ccBadge, fallback, logo, star);
 
     const name = document.createElement('div');
     name.className = 'tile-name';
@@ -339,7 +428,7 @@
       }
     });
 
-    tile._refs = { num, fallback, logo, star, name, logoUrl: null };
+    tile._refs = { num, ccBadge, fallback, logo, star, name, logoUrl: null };
     return tile;
   }
 
@@ -349,6 +438,13 @@
     if (refs.num.textContent !== digits) refs.num.textContent = digits;
     if (refs.fallback.textContent !== digits) refs.fallback.textContent = digits;
     if (refs.name.textContent !== ch.title) refs.name.textContent = ch.title;
+
+    if (globalMode && ch.country) {
+      if (refs.ccBadge.textContent !== ch.country) refs.ccBadge.textContent = ch.country;
+      refs.ccBadge.classList.remove('hidden');
+    } else {
+      refs.ccBadge.classList.add('hidden');
+    }
 
     refs.star.classList.toggle('fav', !!ch.favorite);
     tile.classList.toggle('below-fold', index >= 24);
@@ -974,6 +1070,12 @@
       if (query) {
         e.preventDefault();
         clearSearchBtn.click();
+      } else if (globalMode && (globalCountry || globalRegion)) {
+        e.preventDefault();
+        globalCountry = '';
+        globalRegion = '';
+        countrySelectEl.value = '';
+        await refreshVisible(true);
       } else if (currentTab !== GUIDE_ALL || recovery) {
         e.preventDefault();
         await selectTab(GUIDE_ALL, false);

@@ -74,11 +74,33 @@ pub struct VisibleChannel {
     pub url: String,
     pub group: String,
     pub logo: Option<String>,
+    pub country: String,
     pub title: String,
     pub key: String,
     pub topic: String,
     pub bangla: bool,
     pub favorite: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RegionFacet {
+    pub id: String,
+    pub label: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CountryFacet {
+    pub code: String,
+    pub label: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GlobalFacets {
+    pub category_counts: HashMap<String, usize>,
+    pub regions: Vec<RegionFacet>,
+    pub countries: Vec<CountryFacet>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -392,9 +414,18 @@ impl RepoInner {
         self.pending = rest;
     }
 
-    fn visible(&self, tab: &str, raw_query: &str, recovery: bool) -> Vec<VisibleChannel> {
+    fn visible_filtered(
+        &self,
+        tab: &str,
+        raw_query: &str,
+        recovery: bool,
+        region_filter: &str,
+        country_filter: &str,
+    ) -> Vec<VisibleChannel> {
         let query = guide::search_key(raw_query);
         let effective_tab = if query.is_empty() { tab } else { guide::ALL };
+        let region_f = region_filter.trim();
+        let country_f = country_filter.trim().to_uppercase();
         let favs = self.favorites.lock().unwrap();
 
         let mut row_order: Vec<String> = Vec::new();
@@ -402,6 +433,16 @@ impl RepoInner {
 
         for url in &self.catalog_order {
             let Some(c) = self.catalog.get(url) else { continue };
+            if recovery == self.active(&c.url) {
+                continue;
+            }
+            if !country_f.is_empty() {
+                if c.country != country_f {
+                    continue;
+                }
+            } else if !region_f.is_empty() && c.region != region_f {
+                continue;
+            }
             let tab_ok = if effective_tab == guide::FAV {
                 favs.is_favorite(&c.url)
             } else {
@@ -411,9 +452,6 @@ impl RepoInner {
                 continue;
             }
             if !query.is_empty() && !c.search.contains(&query) {
-                continue;
-            }
-            if recovery == self.active(&c.url) {
                 continue;
             }
 
@@ -441,6 +479,7 @@ impl RepoInner {
                 url: c.url.clone(),
                 group: c.group.clone(),
                 logo: c.logo.clone(),
+                country: c.country.clone(),
                 title: c.title.clone(),
                 key: c.key.clone(),
                 topic: c.topic.clone(),
@@ -453,6 +492,93 @@ impl RepoInner {
             out.sort_by(|a, b| b.bangla.cmp(&a.bangla));
         }
         out
+    }
+
+    fn global_facets(
+        &self,
+        region_filter: &str,
+        country_filter: &str,
+        raw_query: &str,
+        recovery: bool,
+    ) -> GlobalFacets {
+        let query = guide::search_key(raw_query);
+        let region_f = region_filter.trim();
+        let country_f = country_filter.trim().to_uppercase();
+        let favs = self.favorites.lock().unwrap();
+
+        let mut seen_keys: HashSet<String> = HashSet::new();
+        let mut region_counts: HashMap<&str, usize> = HashMap::new();
+        let mut country_counts: HashMap<String, usize> = HashMap::new();
+        let mut category_counts: HashMap<String, usize> = HashMap::new();
+        let mut total_matching_query = 0usize;
+
+        for url in &self.catalog_order {
+            let Some(c) = self.catalog.get(url) else { continue };
+            if recovery == self.active(&c.url) {
+                continue;
+            }
+            if !query.is_empty() && !c.search.contains(&query) {
+                continue;
+            }
+            let dk = if recovery { c.url.clone() } else { c.key.clone() };
+            if !seen_keys.insert(dk) {
+                continue;
+            }
+
+            total_matching_query += 1;
+            if !c.region.is_empty() {
+                *region_counts.entry(guide::region_for_country(&c.country)).or_insert(0) += 1;
+            }
+            if !c.country.is_empty() && (region_f.is_empty() || c.region == region_f) {
+                *country_counts.entry(c.country.clone()).or_insert(0) += 1;
+            }
+
+            let geo_ok = if !country_f.is_empty() {
+                c.country == country_f
+            } else if !region_f.is_empty() {
+                c.region == region_f
+            } else {
+                true
+            };
+            if geo_ok {
+                *category_counts.entry(guide::ALL.to_string()).or_insert(0) += 1;
+                if favs.is_favorite(&c.url) {
+                    *category_counts.entry(guide::FAV.to_string()).or_insert(0) += 1;
+                }
+                for tp in &c.global_topics {
+                    *category_counts.entry(tp.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        let regions: Vec<RegionFacet> = guide::GLOBAL_REGIONS
+            .iter()
+            .map(|&(id, label)| RegionFacet {
+                id: id.to_string(),
+                label: label.to_string(),
+                count: if id.is_empty() {
+                    total_matching_query
+                } else {
+                    *region_counts.get(id).unwrap_or(&0)
+                },
+            })
+            .collect();
+
+        let mut countries: Vec<CountryFacet> = country_counts
+            .into_iter()
+            .map(|(code, count)| CountryFacet {
+                label: guide::country_display_label(&code),
+                code,
+                count,
+            })
+            .collect();
+        countries.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.code.cmp(&b.code)));
+
+        GlobalFacets {
+            category_counts,
+            regions,
+            countries,
+        }
     }
 
     fn prefer_candidate(&self, candidate: &Channel, existing: &Channel, favs: &Favorites) -> bool {
@@ -495,6 +621,7 @@ impl RepoInner {
                 url: c.url.clone(),
                 group: c.group.clone(),
                 logo: c.logo.clone(),
+                country: c.country.clone(),
                 title: c.title.clone(),
                 key: c.key.clone(),
                 topic: c.topic.clone(),
@@ -1139,7 +1266,30 @@ impl ChannelRepository {
 
     pub fn visible(&self, tab: &str, query: &str, recovery: bool) -> Vec<VisibleChannel> {
         let st = self.inner.lock().unwrap();
-        st.visible(tab, query, recovery)
+        st.visible_filtered(tab, query, recovery, "", "")
+    }
+
+    pub fn visible_filtered(
+        &self,
+        tab: &str,
+        query: &str,
+        recovery: bool,
+        region: &str,
+        country: &str,
+    ) -> Vec<VisibleChannel> {
+        let st = self.inner.lock().unwrap();
+        st.visible_filtered(tab, query, recovery, region, country)
+    }
+
+    pub fn global_facets(
+        &self,
+        region: &str,
+        country: &str,
+        query: &str,
+        recovery: bool,
+    ) -> GlobalFacets {
+        let st = self.inner.lock().unwrap();
+        st.global_facets(region, country, query, recovery)
     }
 
     pub fn status(&self) -> RepoStatus {
@@ -1380,6 +1530,7 @@ mod tests {
                 name: format!("Bangla Test {}", i),
                 group: "Bangla".into(),
                 logo: None,
+                country: "BD".into(),
                 state: STATE_VERIFIED,
                 last_verified_at: old_ts,
                 last_checked_at: old_ts,
@@ -1410,6 +1561,7 @@ mod tests {
             name: "Somoy TV".into(),
             group: "Bangla".into(),
             logo: None,
+            country: "BD".into(),
             state: STATE_VERIFIED,
             last_verified_at: ts,
             last_checked_at: ts,
@@ -1423,6 +1575,7 @@ mod tests {
             name: "BBC News".into(),
             group: "News".into(),
             logo: None,
+            country: "UK".into(),
             state: STATE_VERIFIED,
             last_verified_at: ts,
             last_checked_at: ts,
@@ -1480,5 +1633,75 @@ mod tests {
         })
         .join()
         .expect("set_paused panicked outside Tokio runtime context!");
+    }
+
+    #[test]
+    fn global_facets_and_region_country_filtering_work_together() {
+        let dir = tempdir().unwrap();
+        let favs = Arc::new(Mutex::new(Favorites::load(dir.path())));
+        let global_cache = ChannelCache::with_filename(dir.path(), GLOBAL_FILE_NAME);
+        let ts = now_ms();
+        let recs = vec![
+            Record {
+                url: "http://g/us_sports".into(),
+                name: "ESPN Live".into(),
+                group: "Sports".into(),
+                logo: None,
+                country: "US".into(),
+                state: STATE_VERIFIED,
+                last_verified_at: ts,
+                last_checked_at: ts,
+                consecutive_failures: 0,
+                first_failure_at: 0,
+                last_failure_at: 0,
+                next_retry_at: 0,
+            },
+            Record {
+                url: "http://g/in_movie".into(),
+                name: "Bollywood Cinema".into(),
+                group: "Movies".into(),
+                logo: None,
+                country: "IN".into(),
+                state: STATE_VERIFIED,
+                last_verified_at: ts,
+                last_checked_at: ts,
+                consecutive_failures: 0,
+                first_failure_at: 0,
+                last_failure_at: 0,
+                next_retry_at: 0,
+            },
+            Record {
+                url: "http://g/de_shop".into(),
+                name: "QVC Germany".into(),
+                group: "Shop".into(),
+                logo: None,
+                country: "DE".into(),
+                state: STATE_VERIFIED,
+                last_verified_at: ts,
+                last_checked_at: ts,
+                consecutive_failures: 0,
+                first_failure_at: 0,
+                last_failure_at: 0,
+                next_retry_at: 0,
+            },
+        ];
+        assert!(global_cache.write_snapshot(&ChannelCache::serialize(&recs)));
+
+        let repo = ChannelRepository::with_config(
+            dir.path().to_path_buf(),
+            RepoConfig::global_pc(),
+            favs,
+        );
+
+        assert_eq!(1, repo.visible_filtered(guide::ALL, "", false, "south_asia", "").len());
+        assert_eq!(1, repo.visible_filtered(guide::SPORTS, "", false, "north_america", "").len());
+        assert_eq!(1, repo.visible_filtered(guide::G_SHOP, "", false, "", "DE").len());
+        assert_eq!(0, repo.visible_filtered(guide::OTHER, "", false, "", "").len());
+
+        let facets = repo.global_facets("south_asia", "", "", false);
+        assert_eq!(Some(&1), facets.category_counts.get(guide::MOVIES));
+        assert_eq!(None, facets.category_counts.get(guide::SPORTS));
+        assert_eq!(1, facets.countries.len());
+        assert_eq!("IN", facets.countries[0].code);
     }
 }

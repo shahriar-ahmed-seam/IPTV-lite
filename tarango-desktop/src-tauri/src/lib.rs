@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use tarango_core::favorites::Favorites;
 use tarango_core::guide;
 use tarango_core::proxy::LocalProxy;
-use tarango_core::repo::{ChannelRepository, RepoConfig, RepoStatus, VisibleChannel};
+use tarango_core::repo::{
+    ChannelRepository, GlobalFacets, RepoConfig, RepoStatus, VisibleChannel,
+};
 use tarango_core::sources::CustomSourceEntry;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -14,6 +16,8 @@ struct PipChannel {
     url: String,
     group: String,
     logo: Option<String>,
+    #[serde(default)]
+    country: String,
     title: String,
     key: String,
     topic: String,
@@ -69,6 +73,7 @@ struct BootstrapPayload {
 struct VisiblePayload {
     channels: Vec<VisibleChannel>,
     status: RepoStatus,
+    facets: Option<GlobalFacets>,
 }
 
 #[derive(Serialize)]
@@ -99,14 +104,24 @@ fn get_visible(
     query: String,
     recovery: bool,
     global: bool,
+    region: Option<String>,
+    country: Option<String>,
 ) -> VisiblePayload {
     let repo = state.repo_for(global);
-    let channels = repo.visible(&tab, &query, recovery);
+    let reg = region.as_deref().unwrap_or("");
+    let cc = country.as_deref().unwrap_or("");
+    let channels = repo.visible_filtered(&tab, &query, recovery, reg, cc);
     let logos: Vec<String> = channels.iter().filter_map(|c| c.logo.clone()).collect();
     state.proxy.prefetch_logos(&state.runtime, logos);
+    let facets = if global {
+        Some(repo.global_facets(reg, cc, &query, recovery))
+    } else {
+        None
+    };
     VisiblePayload {
         channels,
         status: repo.status(),
+        facets,
     }
 }
 
