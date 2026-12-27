@@ -52,6 +52,7 @@
   let netRetryTimer = null;
   let lastVideoTime = -1;
   let stalledSeconds = 0;
+  let lastHlsActivityAt = 0;
   let zapDebounceTimer = null;
   let lastZapAt = 0;
 
@@ -130,9 +131,9 @@
         abrBandWidthUpFactor: 0.7,
         abrEwmaFastLive: 3.0,
         abrEwmaSlowLive: 9.0,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 18000,
+        manifestLoadingTimeOut: 15000,
+        levelLoadingTimeOut: 15000,
+        fragLoadingTimeOut: 22000,
         manifestLoadingMaxRetry: 3,
         levelLoadingMaxRetry: 4,
         fragLoadingMaxRetry: 4,
@@ -140,6 +141,19 @@
       },
       timing
     );
+  }
+
+  function clampSmoothWindowLatency(hlsInst, details) {
+    if (!smoothBufferMode || !hlsInst || !details || !details.live) return;
+    const win = Number(details.totalduration) || 0;
+    if (win <= 0) return;
+    const targetDur = Math.max(2, Number(details.targetduration) || 4);
+    const evictionSafety = Math.max(targetDur * 2, 6);
+    const minFloor = Math.min(targetDur * 1.5, win * 0.5);
+    const desiredSync = Math.min(20, Math.max(minFloor, win - evictionSafety));
+    const desiredMax = Math.min(36, Math.max(desiredSync + Math.max(targetDur, 4), win - 2));
+    hlsInst.config.liveSyncDuration = desiredSync;
+    hlsInst.config.liveMaxLatencyDuration = desiredMax;
   }
 
   function proxyStreamUrl(url, opts = null) {
@@ -251,6 +265,7 @@
     stopStallWatchdog();
     lastVideoTime = video.currentTime;
     stalledSeconds = 0;
+    lastHlsActivityAt = Date.now();
     stallWatchdogTimer = setInterval(() => {
       if (failed || token !== playToken) {
         stopStallWatchdog();
@@ -266,7 +281,7 @@
         if (!reconnectStream(token)) onUnavailable(token);
         return;
       }
-      if (video.paused && hasFirstFrame) {
+      if (video.paused && (hasFirstFrame || video.readyState >= 2)) {
         video.play().catch(() => {});
       }
       const nowTime = video.currentTime;
@@ -281,20 +296,37 @@
         return;
       }
       stalledSeconds += 2;
-      if (stalledSeconds === 6) {
-        const buf = video.buffered;
-        let nudged = false;
+      const buf = video.buffered;
+      const nudgeForwardGap = () => {
         for (let i = 0; i < buf.length; i++) {
-          if (buf.start(i) > nowTime && buf.end(i) - buf.start(i) > 0.4) {
-            try { video.currentTime = buf.start(i) + 0.1; nudged = true; } catch (_) {}
+          if (buf.start(i) > nowTime + 0.1 && buf.end(i) - buf.start(i) > 0.4) {
+            try { video.currentTime = buf.start(i) + 0.1; return true; } catch (_) {}
             break;
           }
         }
-        if (!nudged && hls) {
+        return false;
+      };
+      if (!hasFirstFrame) {
+        if (stalledSeconds >= 6 && buf.length > 0) {
+          nudgeForwardGap();
+          video.play().catch(() => {});
+        }
+        const recentlyActive = Date.now() - lastHlsActivityAt < 8000;
+        if (stalledSeconds >= (recentlyActive ? 24 : 18)) {
+          stopStallWatchdog();
+          if (!reconnectStream(token)) onUnavailable(token);
+        }
+        return;
+      }
+      if (stalledSeconds === 6) {
+        nudgeForwardGap();
+        video.play().catch(() => {});
+      } else if (stalledSeconds === 10) {
+        if (!nudgeForwardGap() && hls) {
           try { hls.startLoad(); } catch (_) {}
         }
         video.play().catch(() => {});
-      } else if (stalledSeconds >= 10) {
+      } else if (stalledSeconds >= 16) {
         stopStallWatchdog();
         if (!reconnectStream(token)) onUnavailable(token);
       }
@@ -468,10 +500,20 @@
       hls.attachMedia(video);
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
         if (token !== playToken) return;
+        lastHlsActivityAt = Date.now();
         video.play().catch(() => {});
+      });
+      hls.on(window.Hls.Events.LEVEL_UPDATED, (_ev, data) => {
+        if (token !== playToken || !hls) return;
+        lastHlsActivityAt = Date.now();
+        clampSmoothWindowLatency(hls, data && data.details);
+      });
+      hls.on(window.Hls.Events.FRAG_LOADED, () => {
+        if (token === playToken) lastHlsActivityAt = Date.now();
       });
       hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
         if (token !== playToken) return;
+        lastHlsActivityAt = Date.now();
         netRecoveryCount = 0;
         if (!startedOnce) {
           startedOnce = true;

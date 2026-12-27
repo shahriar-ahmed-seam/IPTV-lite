@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "tarango-desktop"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "serde",
  "serde_json",

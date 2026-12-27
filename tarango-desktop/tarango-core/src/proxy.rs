@@ -720,17 +720,18 @@ async fn prewarm_live_edge_assets(
     media_base: &Url,
     hdrs: Option<&StreamHeaders>,
 ) {
-    let (init_uri, key_uri, seg_urls) = extract_live_edge_assets(media_text, media_base);
+    let (init_uri, key_uris, seg_urls) = extract_live_edge_assets(media_text, media_base);
 
-    let mut targets: Vec<String> = Vec::with_capacity(5);
+    let mut targets: Vec<String> = Vec::with_capacity(6);
     if let Some(u) = init_uri {
         targets.push(u);
     }
-    if let Some(u) = key_uri {
-        targets.push(u);
+    for u in key_uris {
+        if !targets.contains(&u) {
+            targets.push(u);
+        }
     }
-    // Cache last 2 non-gap segments (lightweight, zero bandwidth contention with active channel)
-    for u in seg_urls.into_iter().rev().take(2) {
+    for u in seg_urls {
         if !targets.contains(&u) {
             targets.push(u);
         }
@@ -900,16 +901,25 @@ fn extract_numeric_attr(line: &str, attr: &str) -> Option<u64> {
 fn extract_live_edge_assets(
     manifest: &str,
     base_url: &Url,
-) -> (Option<String>, Option<String>, Vec<String>) {
+) -> (Option<String>, Vec<String>, Vec<String>) {
     let mut init_uri: Option<String> = None;
-    let mut key_uri: Option<String> = None;
-    let mut segments: Vec<String> = Vec::new();
-    let mut expect_seg = false;
+    let mut current_key: Option<String> = None;
+    let mut target_dur: f64 = 4.0;
+    let mut segments: Vec<(f64, String, Option<String>)> = Vec::new();
+    let mut pending_dur: Option<f64> = None;
     let mut next_gap = false;
 
     for raw in manifest.lines() {
         let line = raw.trim();
         if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            if let Ok(v) = rest.trim().parse::<f64>() {
+                if v > 0.0 {
+                    target_dur = v;
+                }
+            }
             continue;
         }
         if line.starts_with("#EXT-X-MAP:") {
@@ -922,10 +932,10 @@ fn extract_live_edge_assets(
         }
         if line.starts_with("#EXT-X-KEY:") {
             if line.contains("METHOD=NONE") {
-                key_uri = None;
+                current_key = None;
             } else if let Some(uri) = probe::extract_quoted_attr(line, "URI") {
                 if let Ok(resolved) = base_url.join(&uri) {
-                    key_uri = Some(resolved.to_string());
+                    current_key = Some(resolved.to_string());
                 }
             }
             continue;
@@ -934,25 +944,71 @@ fn extract_live_edge_assets(
             next_gap = true;
             continue;
         }
-        if line.starts_with("#EXTINF:") {
-            expect_seg = true;
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            let dur_str = rest.split(',').next().unwrap_or("").trim();
+            let dur = dur_str.parse::<f64>().ok().filter(|v| *v > 0.0).unwrap_or(target_dur);
+            pending_dur = Some(dur);
             continue;
         }
         if line.starts_with('#') {
             continue;
         }
-        if expect_seg {
-            expect_seg = false;
+        if let Some(dur) = pending_dur.take() {
             if !next_gap {
                 if let Ok(resolved) = base_url.join(line) {
-                    segments.push(resolved.to_string());
+                    segments.push((dur, resolved.to_string(), current_key.clone()));
                 }
             }
             next_gap = false;
         }
     }
 
-    (init_uri, key_uri, segments)
+    let mut key_uris: Vec<String> = Vec::new();
+    let mut picked_segs: Vec<String> = Vec::new();
+    if segments.is_empty() {
+        if let Some(k) = current_key {
+            key_uris.push(k);
+        }
+        return (init_uri, key_uris, picked_segs);
+    }
+
+    // Mirror app.js `clampSmoothWindowLatency` so pre-warmed segments hit RAM immediately
+    // in BOTH Smooth mode (default) AND Live mode!
+    let total_dur: f64 = segments.iter().map(|(d, _, _)| *d).sum();
+    let td = target_dur.max(2.0);
+    let eviction_safety = (td * 2.0).max(6.0);
+    let min_floor = (td * 1.5).min(total_dur * 0.5);
+    let desired_sync = (total_dur - eviction_safety).max(min_floor).min(20.0);
+
+    let mut acc = 0.0;
+    let mut smooth_idx = 0usize;
+    for (idx, (dur, _, _)) in segments.iter().enumerate().rev() {
+        acc += *dur;
+        smooth_idx = idx;
+        if acc >= desired_sync {
+            break;
+        }
+    }
+
+    let live_idx = segments.len().saturating_sub(2);
+    let candidate_indices = [
+        smooth_idx,
+        (smooth_idx + 1).min(segments.len() - 1),
+        live_idx,
+    ];
+    for idx in candidate_indices {
+        let (_, ref seg_url, ref seg_key) = segments[idx];
+        if let Some(k) = seg_key {
+            if !key_uris.contains(k) {
+                key_uris.push(k.clone());
+            }
+        }
+        if !picked_segs.contains(seg_url) {
+            picked_segs.push(seg_url.clone());
+        }
+    }
+
+    (init_uri, key_uris, picked_segs)
 }
 
 async fn handle_connection(
@@ -1187,7 +1243,7 @@ async fn handle_dash_asset(
 async fn handle_stream(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     client: &Client,
-    streams: &StreamCache,
+    streams: &Arc<StreamCache>,
     headers_store: &HeaderStore,
     port: u16,
     url: &str,
@@ -1206,7 +1262,7 @@ async fn handle_stream(
         }
     }
 
-    let (hdrs, effective_hk) = headers_store.resolve(url, hk, master_url);
+    let (hdrs, mut effective_hk) = headers_store.resolve(url, hk, master_url);
 
     // Resolve active refreshed session URL if this media playlist belongs to a master with expiring tokens
     let mut effective_url = if !fresh {
@@ -1239,15 +1295,15 @@ async fn handle_stream(
         }
     }
 
-    let send_upstream = |target_url: &str| {
-        let mut req = apply_headers(client.get(target_url), hdrs.as_ref());
+    let send_upstream = |target_url: &str, req_hdrs: Option<&StreamHeaders>| {
+        let mut req = apply_headers(client.get(target_url), req_hdrs);
         if let Some(r) = range {
             req = req.header("Range", r);
         }
         req.send()
     };
 
-    let mut resp_res = send_upstream(&effective_url).await;
+    let mut resp_res = send_upstream(&effective_url, hdrs.as_ref()).await;
 
     // SEAMLESS SESSION AUTO-RENEWAL:
     // If a variant/media playlist (e.g. Nimble `?nimblesessionid=...`, Flussonic `?token=...`,
@@ -1264,7 +1320,28 @@ async fn handle_stream(
                 refresh_master_slot(client, streams, hdrs.as_ref(), m_url, s_id).await
             {
                 effective_url = renewed_url;
-                resp_res = send_upstream(&effective_url).await;
+                resp_res = send_upstream(&effective_url, hdrs.as_ref()).await;
+            }
+        }
+    }
+
+    // Live browser User-Agent fallback (matching probe.rs) when a server blocks ExoPlayer UA
+    // with 401/403/406 and no explicit custom UA was registered.
+    let should_try_browser_ua = hdrs.as_ref().and_then(|h| h.user_agent.as_ref()).is_none()
+        && matches!(&resp_res, Ok(r) if matches!(r.status().as_u16(), 401 | 403 | 406));
+    if should_try_browser_ua {
+        let fallback = StreamHeaders {
+            user_agent: Some(probe::BROWSER_USER_AGENT.to_string()),
+            referer: hdrs.as_ref().and_then(|h| h.referer.clone()),
+        };
+        if let Ok(fb_resp) = send_upstream(&effective_url, Some(&fallback)).await {
+            if fb_resp.status().is_success() {
+                headers_store.register(url, fallback.clone());
+                if let Some(m) = master_url {
+                    headers_store.register(m, fallback.clone());
+                }
+                effective_hk = Some(fnv1a_hex(url));
+                resp_res = Ok(fb_resp);
             }
         }
     }
@@ -1294,12 +1371,29 @@ async fn handle_stream(
         return write_simple(writer, &status_line, "text/plain", b"").await;
     }
 
+    // CRITICAL: Capture original Content-Length & Content-Range BEFORE any `resp.chunk().await`!
+    // In reqwest/hyper, `resp.content_length()` returns the REMAINING unread body size, so reading
+    // a sniff chunk shrinks it (e.g. to `0` for 16-byte AES-128 keys or `total - first_chunk.len()`
+    // for binary segments served with `application/octet-stream` or `text/plain`).
+    let orig_content_length = if resp.headers().contains_key("content-encoding") {
+        None
+    } else {
+        resp.content_length()
+    };
+    let content_range = resp
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
     let ct_lower = content_type.to_lowercase();
     let path_lower = final_url.path().to_lowercase();
     let looks_like_hls = ct_lower.contains("mpegurl")
         || path_lower.ends_with(".m3u8")
         || path_lower.ends_with(".m3u");
     let looks_like_dash = ct_lower.contains("dash+xml") || path_lower.ends_with(".mpd");
+    let known_binary_asset = is_known_non_manifest_path(&path_lower)
+        || orig_content_length == Some(16);
 
     // Fast-fail for hls.js root manifest probe (`&mode=hls`): never let hls.js hang for 8s
     // downloading an infinite live `.ts`/`.mp3` or `.mpd` stream as text!
@@ -1317,13 +1411,15 @@ async fn handle_stream(
 
     // Also sniff extensionless/text-typed responses (e.g. /live/stream.php) for #EXTM3U or <MPD
     // so relative URIs are rewritten cleanly instead of 404ing against localhost.
+    // Never sniff known media/key/subtitle assets (`.key`, `.ts`, `.m4s`, 16-byte AES keys).
     let maybe_sniff = !looks_like_hls
         && !looks_like_dash
+        && !known_binary_asset
         && !head_only
         && range.is_none()
         && !ct_lower.starts_with("video/")
         && !ct_lower.starts_with("audio/")
-        && resp.content_length().map(|n| n <= 1_500_000).unwrap_or(true);
+        && orig_content_length.map(|n| n <= 1_500_000).unwrap_or(true);
 
     if looks_like_hls {
         let bytes = match resp.bytes().await {
@@ -1332,12 +1428,14 @@ async fn handle_stream(
         };
         return write_maybe_hls_response(
             writer,
+            client,
             streams,
             port,
             url,
             &final_url,
             &content_type,
             &bytes,
+            hdrs.as_ref(),
             effective_hk.as_deref(),
             hls_mode,
             head_only,
@@ -1346,79 +1444,96 @@ async fn handle_stream(
     }
 
     if maybe_sniff {
-        if let Ok(Some(first_chunk)) = resp.chunk().await {
-            let trimmed_start = first_chunk
-                .iter()
-                .position(|b| !b.is_ascii_whitespace())
-                .map(|i| &first_chunk[i..])
-                .unwrap_or(&[]);
-            let head_str = String::from_utf8_lossy(&trimmed_start[..trimmed_start.len().min(256)]);
+        match resp.chunk().await {
+            Ok(Some(first_chunk)) => {
+                let trimmed_start = first_chunk
+                    .iter()
+                    .position(|b| !b.is_ascii_whitespace())
+                    .map(|i| &first_chunk[i..])
+                    .unwrap_or(&[]);
+                let head_str = String::from_utf8_lossy(&trimmed_start[..trimmed_start.len().min(256)]);
 
-            if trimmed_start.starts_with(b"#EXTM3U") {
-                let mut buf = Vec::with_capacity(first_chunk.len() + 8192);
-                buf.extend_from_slice(&first_chunk);
-                while let Ok(Some(chunk)) = resp.chunk().await {
-                    if buf.len() + chunk.len() > 2_000_000 {
-                        break;
+                if trimmed_start.starts_with(b"#EXTM3U") {
+                    let mut buf = Vec::with_capacity(first_chunk.len() + 8192);
+                    buf.extend_from_slice(&first_chunk);
+                    while let Ok(Some(chunk)) = resp.chunk().await {
+                        if buf.len() + chunk.len() > 2_000_000 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk);
                     }
-                    buf.extend_from_slice(&chunk);
+                    return write_maybe_hls_response(
+                        writer,
+                        client,
+                        streams,
+                        port,
+                        url,
+                        &final_url,
+                        &content_type,
+                        &buf,
+                        hdrs.as_ref(),
+                        effective_hk.as_deref(),
+                        hls_mode,
+                        false,
+                    )
+                    .await;
                 }
-                return write_maybe_hls_response(
-                    writer,
-                    streams,
-                    port,
-                    url,
-                    &final_url,
-                    &content_type,
-                    &buf,
-                    effective_hk.as_deref(),
-                    hls_mode,
-                    false,
-                )
-                .await;
-            }
 
-            if hls_mode {
-                return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
-            }
+                if hls_mode {
+                    return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
+                }
 
-            if head_str.contains("<MPD") {
-                let mut buf = Vec::with_capacity(first_chunk.len() + 8192);
-                buf.extend_from_slice(&first_chunk);
-                while let Ok(Some(chunk)) = resp.chunk().await {
-                    if buf.len() + chunk.len() > 2_000_000 {
-                        break;
+                if head_str.contains("<MPD") {
+                    let mut buf = Vec::with_capacity(first_chunk.len() + 8192);
+                    buf.extend_from_slice(&first_chunk);
+                    while let Ok(Some(chunk)) = resp.chunk().await {
+                        if buf.len() + chunk.len() > 2_000_000 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk);
                     }
-                    buf.extend_from_slice(&chunk);
+                    return write_dash_response(writer, port, &final_url, &buf, effective_hk.as_deref(), false).await;
                 }
-                return write_dash_response(writer, port, &final_url, &buf, effective_hk.as_deref(), false).await;
-            }
 
-            // Direct non-HLS stream — stream header + already-read first chunk + remaining chunks cleanly
-            let mut header = format!(
-                "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
-                status.as_u16(),
-                status.canonical_reason().unwrap_or("OK"),
-                content_type
-            );
-            if !resp.headers().contains_key("content-encoding") {
-                if let Some(cl) = resp.content_length() {
+                // Direct non-HLS stream — write the ORIGINAL pre-read Content-Length,
+                // then stream the already-read first chunk + remaining chunks cleanly.
+                let mut header = format!(
+                    "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
+                    status.as_u16(),
+                    status.canonical_reason().unwrap_or("OK"),
+                    content_type
+                );
+                if let Some(cl) = orig_content_length {
                     header.push_str(&format!("Content-Length: {}\r\n", cl));
                 }
-            }
-            if let Some(cr) = resp.headers().get("content-range").and_then(|v| v.to_str().ok()) {
-                header.push_str(&format!("Content-Range: {}\r\n", cr));
-            }
-            header.push_str("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
-            writer.write_all(header.as_bytes()).await?;
-            if writer.write_all(&first_chunk).await.is_ok() {
-                while let Ok(Some(chunk)) = resp.chunk().await {
-                    if writer.write_all(&chunk).await.is_err() {
-                        break;
+                if let Some(ref cr) = content_range {
+                    header.push_str(&format!("Content-Range: {}\r\n", cr));
+                }
+                header.push_str("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+                writer.write_all(header.as_bytes()).await?;
+                if writer.write_all(&first_chunk).await.is_ok() {
+                    while let Ok(Some(chunk)) = resp.chunk().await {
+                        if writer.write_all(&chunk).await.is_err() {
+                            break;
+                        }
                     }
                 }
+                return Ok(());
             }
-            return Ok(());
+            Ok(None) => {
+                if hls_mode {
+                    return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
+                }
+                let status_line = format!(
+                    "{} {}",
+                    status.as_u16(),
+                    status.canonical_reason().unwrap_or("OK")
+                );
+                return write_simple(writer, &status_line, &content_type, b"").await;
+            }
+            Err(_) => {
+                return write_simple(writer, "502 Bad Gateway", "text/plain", b"Upstream read error").await;
+            }
         }
     }
 
@@ -1434,12 +1549,10 @@ async fn handle_stream(
     let mut header = status_line;
     header.push_str(&format!("Content-Type: {}\r\n", content_type));
     // Never forward upstream Content-Length if response was compressed/decoded transparently
-    if !resp.headers().contains_key("content-encoding") {
-        if let Some(cl) = resp.content_length() {
-            header.push_str(&format!("Content-Length: {}\r\n", cl));
-        }
+    if let Some(cl) = orig_content_length {
+        header.push_str(&format!("Content-Length: {}\r\n", cl));
     }
-    if let Some(cr) = resp.headers().get("content-range").and_then(|v| v.to_str().ok()) {
+    if let Some(ref cr) = content_range {
         header.push_str(&format!("Content-Range: {}\r\n", cr));
     }
     header.push_str("Access-Control-Allow-Origin: *\r\n");
@@ -1456,6 +1569,15 @@ async fn handle_stream(
         }
     }
     Ok(())
+}
+
+fn is_known_non_manifest_path(path_lower: &str) -> bool {
+    const EXTS: &[&str] = &[
+        ".key", ".ts", ".m2ts", ".m4s", ".mp4", ".m4v", ".m4a",
+        ".aac", ".mp3", ".ogg", ".webm", ".vtt", ".srt",
+        ".jpg", ".jpeg", ".png", ".webp",
+    ];
+    EXTS.iter().any(|ext| path_lower.ends_with(ext))
 }
 
 async fn refresh_master_slot(
@@ -1490,12 +1612,14 @@ async fn refresh_master_slot(
 #[allow(clippy::too_many_arguments)]
 async fn write_maybe_hls_response(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
-    streams: &StreamCache,
+    client: &Client,
+    streams: &Arc<StreamCache>,
     port: u16,
     url: &str,
     final_url: &Url,
     content_type: &str,
     bytes: &[u8],
+    hdrs: Option<&StreamHeaders>,
     hk: Option<&str>,
     hls_mode: bool,
     head_only: bool,
@@ -1535,6 +1659,69 @@ async fn write_maybe_hls_response(
         writer.write_all(header.as_bytes()).await?;
         if !head_only {
             writer.write_all(out).await?;
+            // Speculative zero-latency overlap while hls.js parses this manifest:
+            //  - Master playlist -> prefetch sweet-spot video + default audio media playlists
+            //  - Media playlist  -> prefetch tiny AES-128 keys & fMP4 init maps (16 B – 2 KB)
+            if is_master {
+                if let Some((variant_url, audio_group)) = pick_fast_start_variant(&text, final_url) {
+                    let audio_url = audio_group
+                        .as_deref()
+                        .and_then(|g| pick_default_audio_rendition(&text, final_url, g));
+                    let client_c = client.clone();
+                    let cache_c = Arc::clone(streams);
+                    let hdrs_c = hdrs.cloned();
+                    let hk_c = hk.map(str::to_string);
+                    tokio::spawn(async move {
+                        let prefetch_pl = |u: String| {
+                            let cl = client_c.clone();
+                            let ca = Arc::clone(&cache_c);
+                            let h = hdrs_c.clone();
+                            let hkv = hk_c.clone();
+                            async move {
+                                if ca.has_fresh(&u) {
+                                    return;
+                                }
+                                let Ok(r) = apply_headers(cl.get(&u), h.as_ref())
+                                    .timeout(Duration::from_secs(5))
+                                    .send()
+                                    .await else { return };
+                                if !r.status().is_success() {
+                                    return;
+                                }
+                                let fu = r.url().clone();
+                                let Ok(b) = r.bytes().await else { return };
+                                if b.len() > 1_000_000 {
+                                    return;
+                                }
+                                let t = String::from_utf8_lossy(&b);
+                                if !t.trim_start().starts_with("#EXTM3U") {
+                                    return;
+                                }
+                                let rew = rewrite_hls_manifest_with_context(&t, &fu, port, None, hkv.as_deref());
+                                ca.put(u, "application/vnd.apple.mpegurl".to_string(), rew.into_bytes(), MEDIA_MANIFEST_TTL, true);
+                                // Also prefetch tiny keys/init maps for instant decrypt on first segment!
+                                let (init_u, key_us, _) = extract_live_edge_assets(&t, &fu);
+                                prefetch_small_assets(&cl, &ca, h.as_ref(), init_u, key_us).await;
+                            }
+                        };
+                        if let Some(a_url) = audio_url {
+                            let _ = tokio::join!(prefetch_pl(variant_url), prefetch_pl(a_url));
+                        } else {
+                            prefetch_pl(variant_url).await;
+                        }
+                    });
+                }
+            } else {
+                let (init_uri, key_uris, _) = extract_live_edge_assets(&text, final_url);
+                if init_uri.is_some() || !key_uris.is_empty() {
+                    let client_c = client.clone();
+                    let cache_c = Arc::clone(streams);
+                    let hdrs_c = hdrs.cloned();
+                    tokio::spawn(async move {
+                        prefetch_small_assets(&client_c, &cache_c, hdrs_c.as_ref(), init_uri, key_uris).await;
+                    });
+                }
+            }
         }
         return Ok(());
     }
@@ -1555,6 +1742,58 @@ async fn write_maybe_hls_response(
         writer.write_all(bytes).await?;
     }
     Ok(())
+}
+
+async fn prefetch_small_assets(
+    client: &Client,
+    cache: &StreamCache,
+    hdrs: Option<&StreamHeaders>,
+    init_uri: Option<String>,
+    key_uris: Vec<String>,
+) {
+    let mut urls: Vec<String> = Vec::with_capacity(3);
+    if let Some(u) = init_uri {
+        urls.push(u);
+    }
+    for k in key_uris.into_iter().take(2) {
+        if !urls.contains(&k) {
+            urls.push(k);
+        }
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for u in urls {
+        if cache.has_fresh(&u) {
+            continue;
+        }
+        let cl = client.clone();
+        let h = hdrs.cloned();
+        set.spawn(async move {
+            let resp = apply_headers(cl.get(&u), h.as_ref())
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let b = resp.bytes().await.ok()?;
+            if b.is_empty() || b.len() > 256 * 1024 {
+                return None;
+            }
+            Some((u, ct, b.to_vec()))
+        });
+    }
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some((u, ct, bytes))) = res {
+            cache.put(u, ct, bytes, SEGMENT_TTL, false);
+        }
+    }
 }
 
 async fn write_dash_response(
@@ -1589,9 +1828,17 @@ pub fn has_dynamic_session_token(manifest: &str) -> bool {
     lower.contains("nimblesessionid=")
         || lower.contains("wmsauthsign=")
         || lower.contains("token=")
+        || lower.contains("tkn=")
         || lower.contains("hdnts=")
         || lower.contains("sessionid=")
         || lower.contains("session=")
+        || lower.contains("sid=")
+        || lower.contains("jwt=")
+        || lower.contains("auth=")
+        || lower.contains("sig=")
+        || lower.contains("signature=")
+        || lower.contains("hmac=")
+        || lower.contains("policy=")
         || lower.contains("expires=")
 }
 
@@ -2043,5 +2290,103 @@ mod tests {
         let end = out[start..].find('/').unwrap() + start;
         let decoded = String::from_utf8(b64url_decode(&out[start..end]).unwrap()).unwrap();
         assert_eq!("https://cdn.example.com/live/ch1/", decoded);
+    }
+
+    #[test]
+    fn dynamic_session_tokens_cover_pluto_jwt_sid_and_tkn() {
+        assert!(has_dynamic_session_token("playlist.m3u8?sid=abc&jwt=xyz"));
+        assert!(has_dynamic_session_token("0_1/index.m3u8?tkn=2898507491"));
+        assert!(has_dynamic_session_token("live.m3u8?hmac=deadbeef"));
+        assert!(!has_dynamic_session_token("1080p/index.m3u8"));
+    }
+
+    #[test]
+    fn smooth_prewarm_selects_clamped_start_segment_and_live_edge() {
+        let base = Url::parse("https://cdn.example.com/live/media.m3u8").unwrap();
+        // Pluto TV anatomy: 5 x 5s = 25s window -> smooth sync clamps to 15s -> seg[2]!
+        let pluto = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n\
+            #EXT-X-KEY:METHOD=AES-128,URI=\"k0.key\"\n#EXTINF:5,\ns0.ts\n\
+            #EXTINF:5,\ns1.ts\n\
+            #EXT-X-KEY:METHOD=AES-128,URI=\"k2.key\"\n#EXTINF:5,\ns2.ts\n\
+            #EXTINF:5,\ns3.ts\n\
+            #EXTINF:5,\ns4.ts\n";
+        let (_, keys, segs) = extract_live_edge_assets(pluto, &base);
+        assert_eq!("https://cdn.example.com/live/s2.ts", segs[0]);
+        assert!(segs.contains(&"https://cdn.example.com/live/s3.ts".to_string()));
+        assert!(keys.contains(&"https://cdn.example.com/live/k2.key".to_string()));
+    }
+
+    #[tokio::test]
+    async fn proxy_preserves_full_content_length_for_aes_keys_and_sniffed_binary_segments() {
+        // Mock upstream server serving:
+        //  - /aes.key         -> 16-byte AES-128 key as application/octet-stream
+        //  - /getkey          -> extensionless 16-byte AES-128 key as application/octet-stream
+        //  - /rawblob         -> extensionless 40960-byte binary payload as text/plain (forces maybe_sniff!)
+        //  - /seg.ts          -> 40960-byte TS segment as text/plain; charset=utf-8 (Telewebion CDN case)
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_port = listener.local_addr().unwrap().port();
+        let key_bytes: Vec<u8> = (0u8..16).collect();
+        let seg_bytes: Vec<u8> = (0..40960).map(|i| ((i * 13 + 7) & 0xFF) as u8).collect();
+        let key_c = key_bytes.clone();
+        let seg_c = seg_bytes.clone();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let key_r = key_c.clone();
+                let seg_r = seg_c.clone();
+                tokio::spawn(async move {
+                    let mut br = BufReader::new(&mut sock);
+                    let mut req_line = String::new();
+                    if br.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    loop {
+                        let mut h = String::new();
+                        let n = br.read_line(&mut h).await.unwrap_or(0);
+                        if n == 0 || h == "\r\n" || h == "\n" {
+                            break;
+                        }
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                    let (ct, body): (&str, &[u8]) = match path {
+                        "/aes.key" | "/getkey" => ("application/octet-stream", &key_r),
+                        "/rawblob" | "/seg.ts" => ("text/plain; charset=utf-8", &seg_r),
+                        _ => ("text/plain", b"not found"),
+                    };
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        ct,
+                        body.len()
+                    );
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    let _ = sock.write_all(body).await;
+                });
+            }
+        });
+
+        let dir = tempdir().unwrap();
+        let proxy = LocalProxy::start(dir.path().to_path_buf()).await.unwrap();
+        let client = Client::new();
+
+        for (path, expected) in [
+            ("/aes.key", &key_bytes),
+            ("/getkey", &key_bytes),
+            ("/rawblob", &seg_bytes),
+            ("/seg.ts", &seg_bytes),
+        ] {
+            let upstream = format!("http://127.0.0.1:{}{}", mock_port, path);
+            let proxied = proxy_stream_url(proxy.port, &upstream);
+            let resp = client.get(&proxied).send().await.unwrap();
+            assert_eq!(200, resp.status().as_u16(), "path {}", path);
+            assert_eq!(
+                Some(expected.len() as u64),
+                resp.content_length(),
+                "wrong Content-Length for {}",
+                path
+            );
+            let got = resp.bytes().await.unwrap();
+            assert_eq!(expected.as_slice(), got.as_ref(), "body mismatch for {}", path);
+        }
     }
 }

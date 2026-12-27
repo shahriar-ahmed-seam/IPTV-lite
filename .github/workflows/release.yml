@@ -216,7 +216,8 @@ jobs:
 
             #### New Android Phone App Highlights (`tarango-android-phone.apk`)
             - **Apple TV / iOS Dark-Glass Touch UI**: Crisp Sunset Wave logo, responsive 2-column portrait / 4-column landscape card grid, quality badges (`1080p`/`720p`/`4K`), and gallery-hidden encrypted `.logo_bin/*.tlg` logo cache.
-            - **Local & Global IPTV Modes**: Separate persistent stale-while-revalidate caches, independent live checking activity bars, 17 Global categories, 8 Region filter pills, searchable Country Picker, Continue Watching pill, Recently Watched (`সাম্প্রতিক`), and Custom M3U playlists.
+            - **Local & Global IPTV Modes**: Separate persistent stale-while-revalidate caches, independent live checking activity bars, 18 Global categories (including dedicated **Anime**), 8 Region filter pills, searchable Country Picker, Continue Watching pill, Recently Watched (`সাম্প্রতিক`), and Custom M3U playlists.
+            - **Smooth (`~20s`) vs. `● LIVE` Buffer Toggle**: Persistent RAM-only buffer-free playback mode (~20s cushion) with instant 1-tap toggle to real-time `● LIVE` mode.
             - **Bulletproof Playback Engine**: Embedded localhost stream proxy with `#EXTVLCOPT` header support, automatic Chrome UA fallback, seamless HLS short-session token auto-renewal (`?nimblesessionid=`, `?token=`), neighbor pre-warming, silent auto-reconnect, and verified backup failover.
             - **Premium Touch Video Player**: 1.5s auto-hiding compact controls, in-player Favorite (`★`), Native Android PiP with remote controls, brightness/volume + 200% audio boost gestures, `-10s` / `● LIVE` timeshift, Last-Channel Flip, Slide-over Channel Drawer, Quality/Aspect/Sleep Timer/Live Stats HUD, Screen Lock, Zero-CPU `.ts` Live Recorder (`Movies/Tarango/`), PNG Snapshot (`Pictures/Tarango/`), and **2× / 4× Multi-View Split Screen**.
 
@@ -231,5 +232,5 @@ jobs:
             | **`Tarango_*_x64-setup.exe`** | Windows 10 / 11 | NSIS Installer | 64-bit Windows installer |
 
             #### Desktop Highlights
-            - **Rust + Tauri v2** with Local & Global IPTV modes, 17 Global categories, 8 region pills, Country Picker, Multi-View Split Screen, Picture-in-Picture Pop-Up Viewer (`P`), Live Recording, and full keyboard shortcuts.
-            - **Rock-Solid Streaming**: Seamless HLS session auto-renewal, infinite live `.ts`/HTTP playback, hardware/SIMD flicker-free decoding, and atomic thread-safe cache persistence.
+            - **Rust + Tauri v2** with Local & Global IPTV modes, 18 Global categories (including dedicated **Anime**), 8 region pills, Country Picker, Multi-View Split Screen, Picture-in-Picture Pop-Up Viewer (`P`), Live Recording, persistent **Smooth (`~20s`) vs. `● LIVE`** toggle (`D`), and full keyboard shortcuts.
+            - **Rock-Solid Streaming**: Full AES-128 encrypted HLS & Pluto TV support, adaptive short-window smooth buffering, hover/neighbor pre-warming + speculative manifest prefetch, seamless HLS session auto-renewal, infinite live `.ts`/HTTP playback, flicker-free decoding, and atomic thread-safe cache persistence.

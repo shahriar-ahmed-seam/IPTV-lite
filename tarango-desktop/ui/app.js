@@ -206,11 +206,15 @@
   let controlsTimer = null;
   let prewarmDelayTimer = null;
   let prewarmTimer = null;
+  let hoverPrewarmTimer = null;
+  let lastHoverPrewarmUrl = '';
+  let lastHoverPrewarmAt = 0;
   let waitingTimer = null;
   let stallWatchdogTimer = null;
   let netRetryTimer = null;
   let lastVideoTime = -1;
   let stalledSeconds = 0;
+  let lastHlsActivityAt = 0;
   let zapDebounceTimer = null;
   let lastZapAt = 0;
   let playToken = 0;
@@ -300,9 +304,9 @@
         abrBandWidthUpFactor: 0.7,
         abrEwmaFastLive: 3.0,
         abrEwmaSlowLive: 9.0,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 18000,
+        manifestLoadingTimeOut: 15000,
+        levelLoadingTimeOut: 15000,
+        fragLoadingTimeOut: 22000,
         manifestLoadingMaxRetry: 3,
         levelLoadingMaxRetry: 4,
         fragLoadingMaxRetry: 4,
@@ -310,6 +314,23 @@
       },
       timing
     );
+  }
+
+  // Dynamically clamp Smooth-mode latency inside the stream's actual sliding DVR window
+  // (fires on LEVEL_UPDATED, right before hls.js picks the starting live segment),
+  // keeping >=2 segment durations (min 6s) away from the eviction back edge so short-window
+  // streams like Pluto TV (25s) and MAX Anime (14s) never start on an expiring segment.
+  function clampSmoothWindowLatency(hlsInst, details) {
+    if (!smoothBufferMode || !hlsInst || !details || !details.live) return;
+    const win = Number(details.totalduration) || 0;
+    if (win <= 0) return;
+    const targetDur = Math.max(2, Number(details.targetduration) || 4);
+    const evictionSafety = Math.max(targetDur * 2, 6);
+    const minFloor = Math.min(targetDur * 1.5, win * 0.5);
+    const desiredSync = Math.min(20, Math.max(minFloor, win - evictionSafety));
+    const desiredMax = Math.min(36, Math.max(desiredSync + Math.max(targetDur, 4), win - 2));
+    hlsInst.config.liveSyncDuration = desiredSync;
+    hlsInst.config.liveMaxLatencyDuration = desiredMax;
   }
 
   function syncBufferModeUI() {
@@ -872,9 +893,35 @@
     tile.append(stage, name);
 
     tile.addEventListener('click', () => {
+      clearTimeout(hoverPrewarmTimer);
+      hoverPrewarmTimer = null;
       const idx = rows.findIndex((r) => r.url === tile.dataset.url);
       if (idx >= 0) openPlayer(idx);
     });
+
+    const scheduleHoverPrewarm = () => {
+      if (playing || mvActive) return;
+      const url = tile.dataset.url;
+      if (!url || !/^https?:\/\//i.test(url) || isLikelyDirectNonHls(url)) return;
+      clearTimeout(hoverPrewarmTimer);
+      hoverPrewarmTimer = setTimeout(() => {
+        hoverPrewarmTimer = null;
+        if (playing || mvActive) return;
+        const now = Date.now();
+        if (url === lastHoverPrewarmUrl && now - lastHoverPrewarmAt < 8000) return;
+        lastHoverPrewarmUrl = url;
+        lastHoverPrewarmAt = now;
+        invoke('prewarm_channels', { urls: [url] }).catch(() => {});
+      }, 160);
+    };
+    const cancelHoverPrewarm = () => {
+      clearTimeout(hoverPrewarmTimer);
+      hoverPrewarmTimer = null;
+    };
+    tile.addEventListener('pointerenter', scheduleHoverPrewarm);
+    tile.addEventListener('pointerleave', cancelHoverPrewarm);
+    tile.addEventListener('focus', scheduleHoverPrewarm);
+    tile.addEventListener('blur', cancelHoverPrewarm);
 
     tile.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -1249,6 +1296,7 @@
     stopStallWatchdog();
     lastVideoTime = playerVideo.currentTime;
     stalledSeconds = 0;
+    lastHlsActivityAt = Date.now();
     stallWatchdogTimer = setInterval(() => {
       if (!playing || playFailed || token !== playToken) {
         stopStallWatchdog();
@@ -1266,7 +1314,7 @@
         }
         return;
       }
-      if (playerVideo.paused && hasFirstFrame) {
+      if (playerVideo.paused && (hasFirstFrame || playerVideo.readyState >= 2)) {
         playerVideo.play().catch(() => {});
       }
       const nowTime = playerVideo.currentTime;
@@ -1282,27 +1330,51 @@
       }
       stalledSeconds += 2;
 
-      // At 6s frozen: gently nudge across any buffered PTS gap or kick hls.js loader
-      if (stalledSeconds === 6) {
-        const buf = playerVideo.buffered;
-        let nudged = false;
+      const buf = playerVideo.buffered;
+      const nudgeForwardGap = () => {
         for (let i = 0; i < buf.length; i++) {
           const start = buf.start(i);
           const end = buf.end(i);
-          if (start > nowTime && end - start > 0.4) {
+          if (start > nowTime + 0.1 && end - start > 0.4) {
             try {
               playerVideo.currentTime = start + 0.1;
-              nudged = true;
+              return true;
             } catch (_) {}
             break;
           }
         }
-        if (!nudged && hls) {
+        return false;
+      };
+
+      if (!hasFirstFrame) {
+        // Initial startup: never abort an in-flight first segment download at 6s!
+        // Match Android Phone's 18s startup grace (up to 24s while fragments are actively arriving).
+        if (stalledSeconds >= 6 && buf.length > 0) {
+          nudgeForwardGap();
+          playerVideo.play().catch(() => {});
+        }
+        const recentlyActive = Date.now() - lastHlsActivityAt < 8000;
+        const startupLimit = recentlyActive ? 24 : 18;
+        if (stalledSeconds >= startupLimit) {
+          stopStallWatchdog();
+          if (!reconnectCurrentStream(token, 'startup_stall')) {
+            handleStreamUnavailable(token);
+          }
+        }
+        return;
+      }
+
+      // Active playback recovery:
+      // 6s -> nudge across buffered PTS gap only; 10s -> kick hls.startLoad(); 16s -> fresh reconnect.
+      if (stalledSeconds === 6) {
+        nudgeForwardGap();
+        playerVideo.play().catch(() => {});
+      } else if (stalledSeconds === 10) {
+        if (!nudgeForwardGap() && hls) {
           try { hls.startLoad(); } catch (_) {}
         }
         playerVideo.play().catch(() => {});
-      } else if (stalledSeconds >= 10) {
-        // Still stalled -> silently re-bootstrap a fresh upstream session before ever giving up!
+      } else if (stalledSeconds >= 16) {
         stopStallWatchdog();
         if (!reconnectCurrentStream(token, 'stall')) {
           handleStreamUnavailable(token);
@@ -1654,14 +1726,24 @@
       hls.attachMedia(playerVideo);
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
         if (token !== playToken) return;
+        lastHlsActivityAt = Date.now();
         populateQualityPicker();
         playerVideo.play().catch(() => {});
+      });
+      hls.on(window.Hls.Events.LEVEL_UPDATED, (_ev, data) => {
+        if (token !== playToken || !hls) return;
+        lastHlsActivityAt = Date.now();
+        clampSmoothWindowLatency(hls, data && data.details);
       });
       hls.on(window.Hls.Events.LEVEL_SWITCHED, () => {
         if (token === playToken) refreshQualityActiveChip();
       });
+      hls.on(window.Hls.Events.FRAG_LOADED, () => {
+        if (token === playToken) lastHlsActivityAt = Date.now();
+      });
       hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
         if (token !== playToken || !playing) return;
+        lastHlsActivityAt = Date.now();
         netRecoveryCount = 0;
         if (!startedOnce) {
           startedOnce = true;
@@ -2297,6 +2379,11 @@
               }
             }, mvNetRec === 1 ? 600 : 1800);
           }
+        }
+      });
+      inst.on(window.Hls.Events.LEVEL_UPDATED, (_e, data) => {
+        if (mvActive && slot.hls === inst) {
+          clampSmoothWindowLatency(inst, data && data.details);
         }
       });
       inst.on(window.Hls.Events.FRAG_BUFFERED, () => { mvNetRec = 0; });
