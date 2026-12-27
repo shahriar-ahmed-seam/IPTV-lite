@@ -13,8 +13,8 @@ use crate::channel::Channel;
 use crate::favorites::Favorites;
 use crate::guide;
 use crate::m3u;
-use crate::policy::{Action, VerificationPolicy, PLAYLIST_REFRESH_INTERVAL_MS};
-use crate::probe::{self, ProbeResult};
+use crate::policy::{Action, VerificationPolicy, DEFINITE_RETRY_DELAY_MS, PLAYLIST_REFRESH_INTERVAL_MS};
+use crate::probe::{self, ProbeResult, StreamHeaders};
 use crate::sources::{CustomSourceEntry, CustomSources, PlaylistSource};
 
 pub const PC_LOCAL_WORKERS: usize = 24;
@@ -138,6 +138,7 @@ struct RepoInner {
     busy: HashSet<String>,
     pending_urls: HashSet<String>,
     scheduled_retries: HashSet<String>,
+    transient_retried: HashSet<String>,
     pending: VecDeque<Channel>,
     source_channel_counts: HashMap<String, usize>,
 
@@ -194,6 +195,7 @@ impl RepoInner {
             busy: HashSet::new(),
             pending_urls: HashSet::new(),
             scheduled_retries: HashSet::new(),
+            transient_retried: HashSet::new(),
             pending: VecDeque::new(),
             source_channel_counts: HashMap::new(),
             fetch_generation: 0,
@@ -754,12 +756,14 @@ impl RepoInner {
 }
 
 pub type UpdateCallback = Arc<dyn Fn() + Send + Sync>;
+pub type HeaderSink = Arc<dyn Fn(&str, StreamHeaders) + Send + Sync>;
 
 pub struct ChannelRepository {
     inner: Arc<Mutex<RepoInner>>,
     client: Client,
     wake_workers: Arc<Notify>,
     on_update: Mutex<Option<UpdateCallback>>,
+    header_sink: Mutex<Option<HeaderSink>>,
     max_workers: usize,
 }
 
@@ -780,6 +784,7 @@ impl ChannelRepository {
             client: probe::build_client(),
             wake_workers: Arc::new(Notify::new()),
             on_update: Mutex::new(None),
+            header_sink: Mutex::new(None),
             max_workers,
         })
     }
@@ -787,6 +792,47 @@ impl ChannelRepository {
     pub fn set_on_update(&self, cb: UpdateCallback) {
         if let Ok(mut guard) = self.on_update.lock() {
             *guard = Some(cb);
+        }
+    }
+
+    pub fn set_header_sink(&self, sink: HeaderSink) {
+        let initial_headers: Vec<(String, StreamHeaders)> = {
+            let st = self.inner.lock().unwrap();
+            st.catalog
+                .values()
+                .filter(|c| c.user_agent.is_some() || c.referer.is_some())
+                .map(|c| {
+                    (
+                        c.url.clone(),
+                        StreamHeaders {
+                            user_agent: c.user_agent.clone(),
+                            referer: c.referer.clone(),
+                        },
+                    )
+                })
+                .collect()
+        };
+        for (url, hdrs) in initial_headers {
+            sink(&url, hdrs);
+        }
+        if let Ok(mut guard) = self.header_sink.lock() {
+            *guard = Some(sink);
+        }
+    }
+
+    fn emit_headers_for(&self, channels: &[Channel]) {
+        let sink = self.header_sink.lock().ok().and_then(|g| g.clone());
+        let Some(sink) = sink else { return };
+        for ch in channels {
+            if ch.user_agent.is_some() || ch.referer.is_some() {
+                sink(
+                    &ch.url,
+                    StreamHeaders {
+                        user_agent: ch.user_agent.clone(),
+                        referer: ch.referer.clone(),
+                    },
+                );
+            }
         }
     }
 
@@ -862,6 +908,7 @@ impl ChannelRepository {
             st.loading_playlists = true;
             if manual {
                 st.checked_this_run.clear();
+                st.transient_retried.clear();
             }
             let mut sources = st.config.built_in_sources.clone();
             if st.config.include_custom_sources {
@@ -903,6 +950,7 @@ impl ChannelRepository {
                     }
                 }
                 local.extend(fav_channels);
+                repo.emit_headers_for(&local);
 
                 let applied = {
                     let mut st = repo.inner.lock().unwrap();
@@ -948,6 +996,7 @@ impl ChannelRepository {
                             crate::cache::write_atomic(&data_dir.join(&s.cache_file), &raw);
                         }
                         let fresh_len = fresh.len();
+                        repo.emit_headers_for(&fresh);
                         let applied = {
                             let mut st = repo.inner.lock().unwrap();
                             if st.fetch_generation != run {
@@ -1084,17 +1133,29 @@ impl ChannelRepository {
                 continue;
             };
 
-            let result = probe::probe(&self.client, &channel.url).await;
-            self.handle_probe_result(&handle, channel, result).await;
+            let req_headers = StreamHeaders {
+                user_agent: channel.user_agent.clone(),
+                referer: channel.referer.clone(),
+            };
+            let (result, rescued_headers) =
+                probe::probe_with_headers(&self.client, &channel.url, &req_headers).await;
+            self.handle_probe_result(&handle, channel, result, rescued_headers).await;
         }
     }
 
     async fn handle_probe_result(
         self: &Arc<Self>,
         handle: &tokio::runtime::Handle,
-        channel: Channel,
+        mut channel: Channel,
         result: ProbeResult,
+        rescued_headers: Option<StreamHeaders>,
     ) {
+        if let Some(ref rh) = rescued_headers {
+            channel.user_agent = rh.user_agent.clone();
+            channel.referer = rh.referer.clone();
+            self.emit_headers_for(std::slice::from_ref(&channel));
+        }
+
         let mut retry_delay: Option<i64> = None;
         let mut check_net_needed = false;
 
@@ -1107,6 +1168,9 @@ impl ChannelRepository {
             st.last_checked_ok = Some(result == ProbeResult::Ok);
 
             if result == ProbeResult::Ok {
+                if rescued_headers.is_some() {
+                    st.catalog.insert(channel.url.clone(), channel.clone());
+                }
                 if st.offline {
                     st.offline = false;
                     st.policy.reset_session_health();
@@ -1138,6 +1202,16 @@ impl ChannelRepository {
                         if !st.pending_urls.contains(&channel.url) {
                             st.pending_urls.insert(channel.url.clone());
                             st.pending.push_front(channel.clone());
+                        }
+                    }
+                    Action::UnverifiedFailed => {
+                        // Never drop a working unverified channel because of a single transient
+                        // burst timeout during high-concurrency scanning — retry once 20s later!
+                        if result == ProbeResult::TransientFailure
+                            && st.transient_retried.insert(channel.url.clone())
+                        {
+                            st.checked_this_run.remove(&channel.url);
+                            retry_delay = Some(20_000);
                         }
                     }
                     Action::RetryLater | Action::SuspendedMassFailure => {
@@ -1371,12 +1445,6 @@ impl ChannelRepository {
             }
             if updated {
                 st.mark_dirty();
-                if let Some(c) = st.catalog.get(url).cloned() {
-                    if !st.busy.contains(url) && !st.pending_urls.contains(url) {
-                        st.pending_urls.insert(url.to_string());
-                        st.pending.push_front(c);
-                    }
-                }
                 st.prepare_snapshot(false)
             } else {
                 None
@@ -1384,6 +1452,23 @@ impl ChannelRepository {
         };
         if let Some((cache, snapshot)) = snapshot_opt {
             cache.write_snapshot(&snapshot);
+        }
+    }
+
+    pub fn on_playback_failure_with_retry(
+        self: &Arc<Self>,
+        handle: &tokio::runtime::Handle,
+        url: &str,
+    ) {
+        self.on_playback_failure(url);
+        let ch_opt = {
+            let st = self.inner.lock().unwrap();
+            st.catalog.get(url).cloned()
+        };
+        if let Some(ch) = ch_opt {
+            // Schedule re-probe right after DEFINITE_RETRY_DELAY_MS so genuinely dead channels
+            // that failed playback are confirmed and cleanly removed once playback stops.
+            self.schedule_delayed_retry(handle, ch, DEFINITE_RETRY_DELAY_MS + 1000);
         }
     }
 
@@ -1531,6 +1616,8 @@ mod tests {
                 group: "Bangla".into(),
                 logo: None,
                 country: "BD".into(),
+                user_agent: None,
+                referer: None,
                 state: STATE_VERIFIED,
                 last_verified_at: old_ts,
                 last_checked_at: old_ts,
@@ -1562,6 +1649,8 @@ mod tests {
             group: "Bangla".into(),
             logo: None,
             country: "BD".into(),
+            user_agent: None,
+            referer: None,
             state: STATE_VERIFIED,
             last_verified_at: ts,
             last_checked_at: ts,
@@ -1576,6 +1665,8 @@ mod tests {
             group: "News".into(),
             logo: None,
             country: "UK".into(),
+            user_agent: None,
+            referer: None,
             state: STATE_VERIFIED,
             last_verified_at: ts,
             last_checked_at: ts,
@@ -1648,6 +1739,8 @@ mod tests {
                 group: "Sports".into(),
                 logo: None,
                 country: "US".into(),
+                user_agent: None,
+                referer: None,
                 state: STATE_VERIFIED,
                 last_verified_at: ts,
                 last_checked_at: ts,
@@ -1662,6 +1755,8 @@ mod tests {
                 group: "Movies".into(),
                 logo: None,
                 country: "IN".into(),
+                user_agent: None,
+                referer: None,
                 state: STATE_VERIFIED,
                 last_verified_at: ts,
                 last_checked_at: ts,
@@ -1676,6 +1771,8 @@ mod tests {
                 group: "Shop".into(),
                 logo: None,
                 country: "DE".into(),
+                user_agent: None,
+                referer: None,
                 state: STATE_VERIFIED,
                 last_verified_at: ts,
                 last_checked_at: ts,

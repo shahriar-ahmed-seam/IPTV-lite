@@ -366,6 +366,8 @@ mod tests {
             group: "Bangla".into(),
             logo: None,
             country: String::new(),
+            user_agent: None,
+            referer: None,
             state: STATE_VERIFIED,
             last_verified_at: ts,
             last_checked_at: ts,

@@ -36,7 +36,7 @@ public class PlayerActivity extends AppCompatActivity {
     public static final String EXTRA_INDEX = "index";
 
     private static final int TIMEOUT_MS = 12000;
-    private static final long BANNER_MS = 3000;
+    private static final long BANNER_MS = 1500;
     private static final long NUMBER_COMMIT_MS = 1500;
 
     private PlayerView playerView;
@@ -59,6 +59,12 @@ public class PlayerActivity extends AppCompatActivity {
 
     private final Runnable hideBanner = () -> channelBanner.setVisibility(View.GONE);
     private final Runnable commitNumber = this::commitNumberJump;
+    private final Runnable showBuffering = () -> {
+        if (!failed && player != null && player.getPlaybackState() == Player.STATE_BUFFERING) {
+            playerStatus.setVisibility(View.VISIBLE);
+            playerStatus.setText("অপেক্ষা করুন…");
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -117,8 +123,8 @@ public class PlayerActivity extends AppCompatActivity {
                 .setUserAgent(StreamProbe.AGENT);
 
         DefaultLoadControl buffer = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(4000, 16000, 500, 1500)
-                .setTargetBufferBytes(12 * 1024 * 1024)
+                .setBufferDurationsMs(5000, 20000, 800, 2000)
+                .setTargetBufferBytes(14 * 1024 * 1024)
                 .build();
         player = new ExoPlayer.Builder(this)
                 .setLoadControl(buffer)
@@ -129,19 +135,22 @@ public class PlayerActivity extends AppCompatActivity {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                ui.removeCallbacks(showBuffering);
                 unavailable();
             }
 
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
+                    ui.removeCallbacks(showBuffering);
                     playerStatus.setVisibility(View.GONE);
                     repo.onPlaybackSuccess(current);
                 } else if (state == Player.STATE_ENDED) {
+                    ui.removeCallbacks(showBuffering);
                     unavailable();
                 } else if (state == Player.STATE_BUFFERING) {
-                    playerStatus.setVisibility(View.VISIBLE);
-                    playerStatus.setText("অপেক্ষা করুন…");
+                    ui.removeCallbacks(showBuffering);
+                    ui.postDelayed(showBuffering, 450);
                 }
             }
         });

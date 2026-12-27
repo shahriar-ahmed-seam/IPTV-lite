@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tarango_core::favorites::Favorites;
 use tarango_core::guide;
 use tarango_core::proxy::LocalProxy;
+use tarango_core::recorder::{save_png_snapshot, RecordingStatus, RecordingSummary, StreamRecorder};
 use tarango_core::repo::{
     ChannelRepository, GlobalFacets, RepoConfig, RepoStatus, VisibleChannel,
 };
@@ -38,6 +39,7 @@ struct AppState {
     local_repo: Arc<ChannelRepository>,
     global_repo: Arc<ChannelRepository>,
     proxy: LocalProxy,
+    recorder: StreamRecorder,
     runtime: tokio::runtime::Handle,
     pip_session: Mutex<Option<PipSession>>,
     main_playing: Mutex<bool>,
@@ -193,7 +195,9 @@ fn playback_success(state: State<'_, AppState>, url: String, global: bool) {
 
 #[tauri::command]
 fn playback_failure(state: State<'_, AppState>, url: String, global: bool) {
-    state.repo_for(global).on_playback_failure(&url);
+    state
+        .repo_for(global)
+        .on_playback_failure_with_retry(&state.runtime, &url);
 }
 
 #[tauri::command]
@@ -209,6 +213,53 @@ fn get_backups(
 #[tauri::command]
 fn prewarm_channels(state: State<'_, AppState>, urls: Vec<String>) {
     state.proxy.prewarm_channels(&state.runtime, urls);
+}
+
+#[tauri::command]
+fn start_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    channel: String,
+) -> Result<String, String> {
+    let dir = app
+        .path()
+        .video_dir()
+        .unwrap_or_else(|_| {
+            app.path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir())
+        })
+        .join("Tarango");
+    state.recorder.start(&state.runtime, url, channel, dir)
+}
+
+#[tauri::command]
+fn stop_recording(state: State<'_, AppState>) -> Option<RecordingSummary> {
+    state.recorder.stop()
+}
+
+#[tauri::command]
+fn get_recording_status(state: State<'_, AppState>) -> RecordingStatus {
+    state.recorder.status()
+}
+
+#[tauri::command]
+fn save_snapshot(
+    app: AppHandle,
+    channel: String,
+    png_base64: String,
+) -> Result<String, String> {
+    let dir = app
+        .path()
+        .picture_dir()
+        .unwrap_or_else(|_| {
+            app.path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir())
+        })
+        .join("Tarango");
+    save_png_snapshot(&channel, &png_base64, &dir)
 }
 
 // ---------- Picture-in-Picture Pop-Up Viewer commands ----------
@@ -350,6 +401,15 @@ pub fn run() {
                 shared_favs,
             );
 
+            let proxy_for_local = proxy.clone();
+            local_repo.set_header_sink(Arc::new(move |url, hdrs| {
+                proxy_for_local.register_headers(url, hdrs);
+            }));
+            let proxy_for_global = proxy.clone();
+            global_repo.set_header_sink(Arc::new(move |url, hdrs| {
+                proxy_for_global.register_headers(url, hdrs);
+            }));
+
             let app_local = app.handle().clone();
             local_repo.set_on_update(Arc::new(move || {
                 let _ = app_local.emit("channels-updated", false);
@@ -366,6 +426,7 @@ pub fn run() {
                 local_repo,
                 global_repo,
                 proxy,
+                recorder: StreamRecorder::new(),
                 runtime: rt_handle.clone(),
                 pip_session: Mutex::new(None),
                 main_playing: Mutex::new(false),
@@ -389,6 +450,10 @@ pub fn run() {
             playback_failure,
             get_backups,
             prewarm_channels,
+            start_recording,
+            stop_recording,
+            get_recording_status,
+            save_snapshot,
             open_pip,
             get_pip_bootstrap,
             restore_from_pip,
@@ -401,6 +466,7 @@ pub fn run() {
     app.run(move |app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                let _ = state.recorder.stop();
                 state.local_repo.flush_cache();
                 state.global_repo.flush_cache();
             }

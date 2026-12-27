@@ -33,4 +33,5 @@ info.txt
 tarango-desktop/node_modules/
 tarango-desktop/dist/
 tarango-desktop/target/
+tarango-desktop/src-tauri/gen/
 

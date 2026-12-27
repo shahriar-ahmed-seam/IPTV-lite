@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="bn">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>তরঙ্গ — মিনি প্লেয়ার</title>
   <link rel="stylesheet" href="./pip.css" />
 </head>
+
 <body>
   <div id="pipRoot" class="pip-root">
     <video id="pipVideo" class="pip-video" autoplay playsinline></video>
@@ -15,23 +17,90 @@
     <div class="pip-top" data-tauri-drag-region>
       <span id="pipTitle" class="pip-title" data-tauri-drag-region>তরঙ্গ</span>
       <div class="pip-top-actions">
-        <button type="button" id="btnPin" class="pip-btn active" title="সবার উপরে রাখুন (Always on Top)">📌</button>
-        <button type="button" id="btnMinMain" class="pip-btn" title="মূল উইন্ডো মিনিমাইজ করুন">▁</button>
-        <button type="button" id="btnRestore" class="pip-btn" title="মূল প্লেয়ারে ফিরুন (R)">⤢</button>
-        <button type="button" id="btnClose" class="pip-btn close" title="বন্ধ করুন (Esc)">✕</button>
+        <button type="button" id="btnPipFav" class="pip-btn fav-pip-btn" title="পছন্দে যোগ করুন (H)"
+          aria-label="পছন্দে যোগ করুন" aria-pressed="false">
+          <svg class="icon-star-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z" />
+          </svg>
+          <svg class="icon-star-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+          </svg>
+        </button>
+        <button type="button" id="btnPin" class="pip-btn active" title="সবার উপরে রাখুন (Always on Top)"
+          aria-label="পিন">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path
+              d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76z" />
+          </svg>
+        </button>
+        <button type="button" id="btnMinMain" class="pip-btn" title="মূল উইন্ডো মিনিমাইজ করুন" aria-label="মিনিমাইজ">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+            aria-hidden="true">
+            <path d="M5 12h14" />
+          </svg>
+        </button>
+        <button type="button" id="btnRestore" class="pip-btn" title="মূল প্লেয়ারে ফিরুন (R)"
+          aria-label="মূল প্লেয়ারে ফিরুন">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+          </svg>
+        </button>
+        <button type="button" id="btnClose" class="pip-btn close" title="বন্ধ করুন (Esc)" aria-label="বন্ধ করুন">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+            aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
       </div>
     </div>
 
     <div class="pip-bottom">
-      <button type="button" id="btnPrev" class="pip-btn" title="আগের চ্যানেল (↑ / [)">▲</button>
-      <button type="button" id="btnNext" class="pip-btn" title="পরের চ্যানেল (↓ / ])">▼</button>
-      <button type="button" id="btnPlayPause" class="pip-btn" title="চালান / থামান (Space)">❚❚</button>
-      <button type="button" id="btnMute" class="pip-btn" title="শব্দ বন্ধ/চালু (M)">🔊</button>
-      <input id="pipVolume" type="range" min="0" max="100" value="100" class="pip-slider" aria-label="ভলিউম" />
+      <div class="pip-pill">
+        <button type="button" id="btnPlayPause" class="pip-btn" title="চালান / থামান (Space)"
+          aria-label="চালান / থামান">
+          <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1.2" />
+            <rect x="14" y="5" width="4" height="14" rx="1.2" />
+          </svg>
+          <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M7 5.2c0-.9 1-1.4 1.8-.9l10.4 6.8c.7.4.7 1.4 0 1.8L8.8 19.7c-.8.5-1.8 0-1.8-.9V5.2z" />
+          </svg>
+        </button>
+        <button type="button" id="btnPrev" class="pip-btn" title="আগের চ্যানেল (↑ / [)" aria-label="আগের চ্যানেল">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 15l-6-6-6 6" />
+          </svg>
+        </button>
+        <button type="button" id="btnNext" class="pip-btn" title="পরের চ্যানেল (↓ / ])" aria-label="পরের চ্যানেল">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+        <span class="pip-divider" aria-hidden="true"></span>
+        <button type="button" id="btnMute" class="pip-btn" title="শব্দ বন্ধ/চালু (M)" aria-label="শব্দ">
+          <svg class="icon-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H3v6h3l5 4V5z" fill="currentColor" stroke="none" />
+            <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          </svg>
+          <svg class="icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H3v6h3l5 4V5z" fill="currentColor" stroke="none" />
+            <path d="M21 9l-6 6M15 9l6 6" />
+          </svg>
+        </button>
+        <input id="pipVolume" type="range" min="0" max="100" value="100" class="pip-slider" aria-label="ভলিউম" />
+      </div>
     </div>
   </div>
 
   <script src="./vendor/hls.min.js"></script>
   <script src="./pip.js"></script>
 </body>
+
 </html>

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::channel::Channel;
 
@@ -14,6 +16,8 @@ const HEADER: &str = "TARANGO_CACHE_V1";
 const FOOTER: &str = "#END";
 const SEP: char = '\u{0001}';
 
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Debug, Clone)]
 pub struct Record {
     pub url: String,
@@ -21,6 +25,8 @@ pub struct Record {
     pub group: String,
     pub logo: Option<String>,
     pub country: String,
+    pub user_agent: Option<String>,
+    pub referer: Option<String>,
     pub state: i32,
     pub last_verified_at: i64,
     pub last_checked_at: i64,
@@ -38,6 +44,8 @@ impl Record {
             group: c.group.clone(),
             logo: c.logo.clone(),
             country: c.country.clone(),
+            user_agent: c.user_agent.clone(),
+            referer: c.referer.clone(),
             state,
             last_verified_at: if state == STATE_VERIFIED { now } else { 0 },
             last_checked_at: now,
@@ -57,12 +65,14 @@ impl Record {
     }
 
     pub fn to_channel(&self) -> Channel {
-        Channel::new_with_country(
+        Channel::new_full(
             &self.name,
             &self.url,
             &self.group,
             self.logo.clone(),
             &self.country,
+            self.user_agent.clone(),
+            self.referer.clone(),
         )
     }
 
@@ -76,6 +86,8 @@ impl Record {
             self.group = merged.group;
             self.logo = merged.logo;
             self.country = merged.country;
+            self.user_agent = merged.user_agent;
+            self.referer = merged.referer;
             true
         } else {
             false
@@ -83,12 +95,14 @@ impl Record {
     }
 }
 
-/// Lightweight, atomic persistent store for channel verification state and metadata.
-/// Uses tmp + sync_all + rename with a `.bak` copy to prevent corruption on crash/power loss.
+/// Lightweight, thread-safe atomic persistent store for channel verification state and metadata.
+/// Serializes writes with an internal lock and unique temp filenames so concurrent saves can
+/// never race or corrupt primary/backup snapshots.
 #[derive(Debug, Clone)]
 pub struct ChannelCache {
     file: PathBuf,
     backup_file: PathBuf,
+    write_lock: Arc<Mutex<()>>,
 }
 
 impl ChannelCache {
@@ -100,6 +114,7 @@ impl ChannelCache {
         Self {
             file: dir.join(file_name),
             backup_file: dir.join(format!("{}.bak", file_name)),
+            write_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -127,7 +142,7 @@ impl ChannelCache {
                 continue;
             }
             out.push_str(&format!(
-                "{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}\n",
+                "{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{}\n",
                 r.state,
                 r.last_verified_at,
                 r.last_checked_at,
@@ -140,6 +155,8 @@ impl ChannelCache {
                 clean(&r.group),
                 clean(r.logo.as_deref().unwrap_or("")),
                 clean(&r.country),
+                clean(r.user_agent.as_deref().unwrap_or("")),
+                clean(r.referer.as_deref().unwrap_or("")),
             ));
         }
         out.push_str(FOOTER);
@@ -148,18 +165,26 @@ impl ChannelCache {
     }
 
     pub fn write_snapshot(&self, snapshot: &str) -> bool {
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(parent) = self.file.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if self.file.exists() {
-            if let Ok(meta) = fs::metadata(&self.file) {
-                if meta.len() > 0 {
-                    let _ = copy_atomic(&self.file, &self.backup_file);
-                }
-            }
+        // Only promote primary to `.bak` if primary is valid and complete
+        if self.file.exists() && is_valid_snapshot_file(&self.file) {
+            let _ = copy_atomic(&self.file, &self.backup_file);
         }
         write_atomic(&self.file, snapshot)
     }
+}
+
+fn is_valid_snapshot_file(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else { return false };
+    let mut lines = raw.lines();
+    let Some(first) = lines.next() else { return false };
+    if first != HEADER {
+        return false;
+    }
+    raw.lines().rev().find(|l| !l.is_empty()) == Some(FOOTER)
 }
 
 fn read_file(path: &Path) -> Option<Vec<Record>> {
@@ -206,6 +231,18 @@ fn read_file(path: &Path) -> Option<Vec<Record>> {
         let group = if p[9].is_empty() { "Other".to_string() } else { p[9].to_string() };
         let logo = if p[10].is_empty() { None } else { Some(p[10].to_string()) };
         let country = p.get(11).copied().unwrap_or("").to_string();
+        let user_agent = p
+            .get(12)
+            .copied()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let referer = p
+            .get(13)
+            .copied()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
 
         let rec = Record {
             url: url.clone(),
@@ -213,6 +250,8 @@ fn read_file(path: &Path) -> Option<Vec<Record>> {
             group,
             logo,
             country,
+            user_agent,
+            referer,
             state,
             last_verified_at,
             last_checked_at,
@@ -232,11 +271,16 @@ fn read_file(path: &Path) -> Option<Vec<Record>> {
     if saw_footer { Some(out) } else { None }
 }
 
+fn unique_tmp_path(target: &Path) -> PathBuf {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    PathBuf::from(format!("{}.tmp.{}.{}", target.display(), std::process::id(), seq))
+}
+
 pub fn write_atomic(target: &Path, content: &str) -> bool {
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let tmp = PathBuf::from(format!("{}.tmp", target.display()));
+    let tmp = unique_tmp_path(target);
     let write_res = (|| -> std::io::Result<()> {
         let mut f = File::create(&tmp)?;
         f.write_all(content.as_bytes())?;
@@ -262,7 +306,7 @@ pub fn write_atomic(target: &Path, content: &str) -> bool {
 
 fn copy_atomic(src: &Path, dst: &Path) -> bool {
     let Ok(bytes) = fs::read(src) else { return false };
-    let tmp = PathBuf::from(format!("{}.tmp", dst.display()));
+    let tmp = unique_tmp_path(dst);
     let ok = (|| -> std::io::Result<()> {
         let mut f = File::create(&tmp)?;
         f.write_all(&bytes)?;
@@ -301,6 +345,8 @@ mod tests {
             group: "News".into(),
             logo: Some("https://img/somoy.png".into()),
             country: "BD".into(),
+            user_agent: Some("CustomUA/1.0".into()),
+            referer: Some("https://ref.example.com/".into()),
             state: STATE_VERIFIED,
             last_verified_at: 1000,
             last_checked_at: 1000,
@@ -318,6 +364,8 @@ mod tests {
             group: "Bangla".into(),
             logo: None,
             country: "BD".into(),
+            user_agent: None,
+            referer: None,
             state: STATE_UNAVAILABLE,
             last_verified_at: 500,
             last_checked_at: 2000,
@@ -331,6 +379,8 @@ mod tests {
         let loaded = cache.load();
         assert_eq!(2, loaded.len());
         assert_eq!("https://example.com/somoy.m3u8", loaded[0].url);
+        assert_eq!(Some("CustomUA/1.0"), loaded[0].user_agent.as_deref());
+        assert_eq!(Some("https://ref.example.com/"), loaded[0].referer.as_deref());
         assert!(loaded[1].is_unavailable());
 
         // Corrupt primary file -> must recover v1 from .bak
@@ -338,5 +388,47 @@ mod tests {
         let recovered = cache.load();
         assert_eq!(1, recovered.len());
         assert_eq!("https://example.com/somoy.m3u8", recovered[0].url);
+    }
+
+    #[test]
+    fn concurrent_snapshot_writes_never_corrupt_cache() {
+        let dir = tempdir().unwrap();
+        let cache = ChannelCache::new(dir.path());
+        let recs: Vec<Record> = (0..50)
+            .map(|i| Record {
+                url: format!("https://example.com/ch{}.m3u8", i),
+                name: format!("Channel {}", i),
+                group: "Bangla".into(),
+                logo: None,
+                country: "BD".into(),
+                user_agent: None,
+                referer: None,
+                state: STATE_VERIFIED,
+                last_verified_at: 1000 + i,
+                last_checked_at: 1000 + i,
+                consecutive_failures: 0,
+                first_failure_at: 0,
+                last_failure_at: 0,
+                next_retry_at: 0,
+            })
+            .collect();
+        let snap = ChannelCache::serialize(&recs);
+
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let c = cache.clone();
+                let s = snap.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..10 {
+                        assert!(c.write_snapshot(&s));
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let loaded = cache.load();
+        assert_eq!(50, loaded.len());
     }
 }

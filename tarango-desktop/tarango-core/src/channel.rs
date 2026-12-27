@@ -15,6 +15,10 @@ pub struct Channel {
     pub global_topics: Vec<String>,
     pub search: String,
     pub bangla: bool,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub referer: Option<String>,
 }
 
 impl Channel {
@@ -34,6 +38,18 @@ impl Channel {
         logo: Option<String>,
         country: impl Into<String>,
     ) -> Self {
+        Self::new_full(name, url, group, logo, country, None, None)
+    }
+
+    pub fn new_full(
+        name: impl Into<String>,
+        url: impl Into<String>,
+        group: impl Into<String>,
+        logo: Option<String>,
+        country: impl Into<String>,
+        user_agent: Option<String>,
+        referer: Option<String>,
+    ) -> Self {
         let name = name.into();
         let url = url.into();
         let group_raw = group.into();
@@ -43,6 +59,12 @@ impl Channel {
             group_raw
         };
         let logo = logo.and_then(|l| if l.is_empty() { None } else { Some(l) });
+        let user_agent = user_agent
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let referer = referer
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let mut country = country.into().trim().to_uppercase();
         if country == "GB" {
             country = "UK".to_string();
@@ -86,6 +108,8 @@ impl Channel {
             global_topics,
             search,
             bangla,
+            user_agent,
+            referer,
         }
     }
 
@@ -101,7 +125,7 @@ impl Channel {
         }
     }
 
-    /// Merge fresher metadata (better logo/group/name/country) for the same URL.
+    /// Merge fresher metadata (better logo/group/name/country/headers) for the same URL.
     pub fn merge_metadata(&self, fresher: &Channel) -> Option<Channel> {
         if self.url != fresher.url {
             return None;
@@ -125,20 +149,26 @@ impl Channel {
         } else {
             self.country.as_str()
         };
+        let next_ua = fresher.user_agent.as_ref().or(self.user_agent.as_ref()).cloned();
+        let next_ref = fresher.referer.as_ref().or(self.referer.as_ref()).cloned();
 
         if next_name == self.name
             && next_group == self.group
             && next_logo == self.logo
             && next_country == self.country
+            && next_ua == self.user_agent
+            && next_ref == self.referer
         {
             None
         } else {
-            Some(Channel::new_with_country(
+            Some(Channel::new_full(
                 next_name,
                 self.url.clone(),
                 next_group,
                 next_logo,
                 next_country,
+                next_ua,
+                next_ref,
             ))
         }
     }

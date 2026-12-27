@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use url::Url;
 
-use crate::probe;
+use crate::probe::{self, StreamHeaders};
 
 const MAX_LOGO_BYTES: usize = 1_500_000;
 const MAX_RAM_LOGOS: usize = 2000;
@@ -18,11 +18,83 @@ const LOGO_MAGIC: &[u8; 8] = b"TRGLOGO1";
 const LOGO_BIN_DIR: &str = ".logo_bin";
 
 // Instant-zap pre-warm cache budgets & TTLs
-const MAX_STREAM_CACHE_BYTES: usize = 28 * 1024 * 1024; // 28 MB RAM cap for neighbor segments
+const MAX_STREAM_CACHE_BYTES: usize = 26 * 1024 * 1024; // 26 MB RAM cap for neighbor segments
 const MAX_PREWARM_SEG_BYTES: usize = 4 * 1024 * 1024;   // 4 MB max single prewarmed segment
-const MASTER_TTL: Duration = Duration::from_secs(60);
-const MEDIA_MANIFEST_TTL: Duration = Duration::from_secs(7);
-const SEGMENT_TTL: Duration = Duration::from_secs(22);
+const MASTER_TTL: Duration = Duration::from_secs(25);
+const DYNAMIC_MASTER_TTL: Duration = Duration::from_secs(10); // Short one-shot TTL for session-tokenized masters
+const MEDIA_MANIFEST_TTL: Duration = Duration::from_secs(5);
+const SEGMENT_TTL: Duration = Duration::from_secs(20);
+const FAST_START_MAX_BPS: u64 = 2_500_000; // Exact match for hls.js firstAutoLevel (abrEwmaDefaultEstimate = 2_500_000)
+
+struct HeaderStore {
+    by_url: RwLock<HashMap<String, StreamHeaders>>,
+    by_key: RwLock<HashMap<String, StreamHeaders>>,
+}
+
+impl HeaderStore {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            by_url: RwLock::new(HashMap::with_capacity(128)),
+            by_key: RwLock::new(HashMap::with_capacity(128)),
+        })
+    }
+
+    fn register(&self, url: &str, headers: StreamHeaders) {
+        if url.is_empty() || headers.is_empty() {
+            return;
+        }
+        let key = fnv1a_hex(url);
+        if let Ok(mut map) = self.by_url.write() {
+            map.insert(url.to_string(), headers.clone());
+        }
+        if let Ok(mut kmap) = self.by_key.write() {
+            kmap.insert(key, headers);
+        }
+    }
+
+    fn resolve(
+        &self,
+        url: &str,
+        hk: Option<&str>,
+        master: Option<&str>,
+    ) -> (Option<StreamHeaders>, Option<String>) {
+        if let Some(k) = hk {
+            if !k.is_empty() && k != "0" {
+                if let Ok(kmap) = self.by_key.read() {
+                    if let Some(h) = kmap.get(k) {
+                        return (Some(h.clone()), Some(k.to_string()));
+                    }
+                }
+            }
+        }
+        if let Ok(map) = self.by_url.read() {
+            if let Some(h) = map.get(url) {
+                return (Some(h.clone()), Some(fnv1a_hex(url)));
+            }
+            if let Some(m) = master {
+                if let Some(h) = map.get(m) {
+                    return (Some(h.clone()), Some(fnv1a_hex(m)));
+                }
+            }
+        }
+        (None, None)
+    }
+}
+
+fn apply_headers(
+    mut req: reqwest::RequestBuilder,
+    headers: Option<&StreamHeaders>,
+) -> reqwest::RequestBuilder {
+    if let Some(h) = headers {
+        if let Some(ref ua) = h.user_agent {
+            req = req.header("User-Agent", ua);
+        }
+        if let Some(ref referer) = h.referer {
+            req = req.header("Referer", referer);
+        }
+    }
+    req
+}
 
 #[derive(Clone)]
 struct CachedLogo {
@@ -182,6 +254,7 @@ struct CachedStreamEntry {
 struct StreamCache {
     entries: RwLock<HashMap<String, CachedStreamEntry>>,
     master_plans: RwLock<HashMap<String, (String, Option<String>, Instant)>>,
+    session_aliases: RwLock<HashMap<String, String>>,
     in_flight_prewarm: RwLock<HashSet<String>>,
     prewarm_sem: Arc<Semaphore>,
 }
@@ -189,11 +262,34 @@ struct StreamCache {
 impl StreamCache {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            entries: RwLock::new(HashMap::with_capacity(96)),
+            entries: RwLock::new(HashMap::with_capacity(80)),
             master_plans: RwLock::new(HashMap::with_capacity(32)),
+            session_aliases: RwLock::new(HashMap::with_capacity(32)),
             in_flight_prewarm: RwLock::new(HashSet::new()),
-            prewarm_sem: Arc::new(Semaphore::new(4)),
+            prewarm_sem: Arc::new(Semaphore::new(3)),
         })
+    }
+
+    fn get_session_alias(&self, master: &str, slot: &str) -> Option<String> {
+        let key = format!("{}\x01{}", master, slot);
+        self.session_aliases.read().ok()?.get(&key).cloned()
+    }
+
+    fn set_session_alias(&self, master: &str, slot: &str, fresh_url: String) {
+        let key = format!("{}\x01{}", master, slot);
+        if let Ok(mut map) = self.session_aliases.write() {
+            if map.len() > 256 {
+                map.clear();
+            }
+            map.insert(key, fresh_url);
+        }
+    }
+
+    fn clear_session_aliases_for(&self, master: &str) {
+        let prefix = format!("{}\x01", master);
+        if let Ok(mut map) = self.session_aliases.write() {
+            map.retain(|k, _| !k.starts_with(&prefix));
+        }
     }
 
     fn get_master_plan(&self, url: &str) -> Option<(String, Option<String>)> {
@@ -350,14 +446,18 @@ fn mime_str(code: u8) -> &'static str {
 }
 
 /// Lightweight localhost-only HTTP proxy for:
-///  1. `/stream?url=...` — proxies IPTV HLS manifests & segments with ExoPlayer User-Agent,
-///     CORS headers, HLS URI rewriting, and instant-zap RAM pre-warming for neighbor channels.
-///  2. `/logo?url=...`   — RAM + opaque `.tlg` binary disk cache (invisible to OS galleries).
+///  1. `/stream?url=...` — proxies IPTV HLS/DASH/direct streams with custom `#EXTVLCOPT`
+///     User-Agent/Referer headers, cookie persistence, seamless HLS session auto-renewal
+///     (e.g. expiring `?nimblesessionid=`/`?token=`), instant non-HLS 415 handoff, and
+///     zero-timeout infinite streaming for live MPEG-TS/radio channels.
+///  2. `/dash/<hk>/<b64_dir>/<tail>` — relative asset proxy for native GStreamer DASH `.mpd`.
+///  3. `/logo?url=...` — RAM + opaque `.tlg` binary disk cache (invisible to OS galleries).
 #[derive(Clone)]
 pub struct LocalProxy {
     pub port: u16,
     logos: Arc<LogoStore>,
     streams: Arc<StreamCache>,
+    headers: Arc<HeaderStore>,
     stream_client: Client,
 }
 
@@ -365,14 +465,19 @@ impl LocalProxy {
     pub async fn start(data_dir: PathBuf) -> std::io::Result<Self> {
         let logos = LogoStore::new(&data_dir);
         let streams = StreamCache::new();
+        let headers = HeaderStore::new();
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
 
+        // CRITICAL: Never set a global `.timeout(...)` on `stream_client`!
+        // Total request timeout hard-kills continuous live `.ts`/`.mp3`/HTTP streams after N seconds.
+        // Use `.read_timeout(...)` (per-chunk stall timeout) + `.cookie_store(true)` instead.
         let stream_client = Client::builder()
             .user_agent(probe::USER_AGENT)
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(18))
+            .cookie_store(true)
+            .connect_timeout(Duration::from_secs(6))
+            .read_timeout(Duration::from_secs(20))
             .tcp_nodelay(true)
             .pool_max_idle_per_host(32)
             .pool_idle_timeout(Duration::from_secs(90))
@@ -382,6 +487,7 @@ impl LocalProxy {
 
         let shared_logos = Arc::clone(&logos);
         let shared_streams = Arc::clone(&streams);
+        let shared_headers = Arc::clone(&headers);
         let client_loop = stream_client.clone();
         tokio::spawn(async move {
             loop {
@@ -390,8 +496,9 @@ impl LocalProxy {
                 let client = client_loop.clone();
                 let logos_ref = Arc::clone(&shared_logos);
                 let streams_ref = Arc::clone(&shared_streams);
+                let headers_ref = Arc::clone(&shared_headers);
                 tokio::spawn(async move {
-                    let _ = handle_connection(stream, port, client, logos_ref, streams_ref).await;
+                    let _ = handle_connection(stream, port, client, logos_ref, streams_ref, headers_ref).await;
                 });
             }
         });
@@ -400,8 +507,13 @@ impl LocalProxy {
             port,
             logos,
             streams,
+            headers,
             stream_client,
         })
+    }
+
+    pub fn register_headers(&self, url: &str, headers: StreamHeaders) {
+        self.headers.register(url, headers);
     }
 
     pub fn prefetch_logos(&self, handle: &tokio::runtime::Handle, urls: Vec<String>) {
@@ -417,10 +529,9 @@ impl LocalProxy {
         }
     }
 
-    /// Pre-warms neighbor HLS channels (master -> lowest video variant -> init/key + latest 2 segments)
-    /// into RAM so pressing Up/Down arrows starts playback almost instantaneously (<300ms).
+    /// Pre-warms neighbor HLS channels (+1, -1, +2) into RAM for instant Up/Down zapping.
     pub fn prewarm_channels(&self, handle: &tokio::runtime::Handle, urls: Vec<String>) {
-        for url in urls.into_iter().take(4) {
+        for url in urls.into_iter().take(3) {
             if !(url.starts_with("http://") || url.starts_with("https://")) {
                 continue;
             }
@@ -432,6 +543,7 @@ impl LocalProxy {
             }
             let client = self.stream_client.clone();
             let cache = Arc::clone(&self.streams);
+            let headers = Arc::clone(&self.headers);
             let port = self.port;
             handle.spawn(async move {
                 let _guard = PrewarmGuard {
@@ -439,7 +551,7 @@ impl LocalProxy {
                     url: url.clone(),
                 };
                 let Ok(_permit) = cache.prewarm_sem.acquire().await else { return };
-                let _ = prewarm_single_hls(&client, &cache, port, &url).await;
+                let _ = prewarm_single_hls(&client, &cache, &headers, port, &url).await;
             });
         }
     }
@@ -461,28 +573,30 @@ impl Drop for PrewarmGuard {
 async fn prewarm_single_hls(
     client: &Client,
     cache: &StreamCache,
+    headers_store: &HeaderStore,
     port: u16,
     channel_url: &str,
 ) -> Option<()> {
-    // Fast path: if master manifest + variant plan are already cached within 60s TTL,
-    // refresh only the live media playlist(s) and any newest live-edge segments!
+    let (hdrs, hk) = headers_store.resolve(channel_url, None, None);
+
+    // Fast path: if static master manifest + variant plan are already cached within TTL,
+    // refresh only the live media playlist(s) and newest live-edge segments!
     if cache.has_fresh(channel_url) {
         if let Some((variant_url, audio_url)) = cache.get_master_plan(channel_url) {
             if let Some(a_url) = audio_url {
                 let _ = tokio::join!(
-                    prewarm_media_rendition(client, cache, port, &variant_url),
-                    prewarm_media_rendition(client, cache, port, &a_url),
+                    prewarm_media_rendition(client, cache, port, &variant_url, hdrs.as_ref(), hk.as_deref()),
+                    prewarm_media_rendition(client, cache, port, &a_url, hdrs.as_ref(), hk.as_deref()),
                 );
             } else {
-                prewarm_media_rendition(client, cache, port, &variant_url).await;
+                prewarm_media_rendition(client, cache, port, &variant_url, hdrs.as_ref(), hk.as_deref()).await;
             }
             return Some(());
         }
     }
 
     // 1. Fetch & cache root manifest (master or media)
-    let resp = client
-        .get(channel_url)
+    let resp = apply_headers(client.get(channel_url), hdrs.as_ref())
         .timeout(Duration::from_secs(5))
         .send()
         .await
@@ -515,33 +629,48 @@ async fn prewarm_single_hls(
     }
 
     let is_master = text.contains("#EXT-X-STREAM-INF");
-    let rewritten = rewrite_hls_manifest(&text, &final_url, port);
+    let dynamic_session = is_master && has_dynamic_session_token(&text);
+    let rewritten = rewrite_hls_manifest_with_context(
+        &text,
+        &final_url,
+        port,
+        if is_master { Some(channel_url) } else { None },
+        hk.as_deref(),
+    );
     cache.put(
         channel_url.to_string(),
         "application/vnd.apple.mpegurl".to_string(),
         rewritten.into_bytes(),
-        if is_master { MASTER_TTL } else { MEDIA_MANIFEST_TTL },
-        !is_master,
+        if !is_master {
+            MEDIA_MANIFEST_TTL
+        } else if dynamic_session {
+            DYNAMIC_MASTER_TTL
+        } else {
+            MASTER_TTL
+        },
+        !is_master || dynamic_session,
     );
 
-    // 2. If master playlist, pick exact variant matching hls.js `startLevel: 0` (+ default audio track)
+    // 2. If master playlist, pick sweet-spot variant (+ default audio track)
     if is_master {
         let (variant_url, audio_group) = pick_fast_start_variant(&text, &final_url)?;
         let audio_url = audio_group
             .as_deref()
             .and_then(|g| pick_default_audio_rendition(&text, &final_url, g));
-        cache.put_master_plan(channel_url.to_string(), variant_url.clone(), audio_url.clone());
+        if !dynamic_session {
+            cache.put_master_plan(channel_url.to_string(), variant_url.clone(), audio_url.clone());
+        }
 
         if let Some(a_url) = audio_url {
             let _ = tokio::join!(
-                prewarm_media_rendition(client, cache, port, &variant_url),
-                prewarm_media_rendition(client, cache, port, &a_url),
+                prewarm_media_rendition(client, cache, port, &variant_url, hdrs.as_ref(), hk.as_deref()),
+                prewarm_media_rendition(client, cache, port, &a_url, hdrs.as_ref(), hk.as_deref()),
             );
         } else {
-            prewarm_media_rendition(client, cache, port, &variant_url).await;
+            prewarm_media_rendition(client, cache, port, &variant_url, hdrs.as_ref(), hk.as_deref()).await;
         }
     } else {
-        prewarm_live_edge_assets(client, cache, &text, &final_url).await;
+        prewarm_live_edge_assets(client, cache, &text, &final_url, hdrs.as_ref()).await;
     }
 
     Some(())
@@ -552,9 +681,10 @@ async fn prewarm_media_rendition(
     cache: &StreamCache,
     port: u16,
     media_url: &str,
+    hdrs: Option<&StreamHeaders>,
+    hk: Option<&str>,
 ) -> Option<()> {
-    let resp = client
-        .get(media_url)
+    let resp = apply_headers(client.get(media_url), hdrs)
         .timeout(Duration::from_secs(5))
         .send()
         .await
@@ -571,7 +701,7 @@ async fn prewarm_media_rendition(
     if !text.trim_start().starts_with("#EXTM3U") {
         return None;
     }
-    let rewritten = rewrite_hls_manifest(&text, &final_url, port);
+    let rewritten = rewrite_hls_manifest_with_context(&text, &final_url, port, None, hk);
     cache.put(
         media_url.to_string(),
         "application/vnd.apple.mpegurl".to_string(),
@@ -579,7 +709,7 @@ async fn prewarm_media_rendition(
         MEDIA_MANIFEST_TTL,
         true,
     );
-    prewarm_live_edge_assets(client, cache, &text, &final_url).await;
+    prewarm_live_edge_assets(client, cache, &text, &final_url, hdrs).await;
     Some(())
 }
 
@@ -588,6 +718,7 @@ async fn prewarm_live_edge_assets(
     cache: &StreamCache,
     media_text: &str,
     media_base: &Url,
+    hdrs: Option<&StreamHeaders>,
 ) {
     let (init_uri, key_uri, seg_urls) = extract_live_edge_assets(media_text, media_base);
 
@@ -598,9 +729,8 @@ async fn prewarm_live_edge_assets(
     if let Some(u) = key_uri {
         targets.push(u);
     }
-    // Cache last 3 non-gap segments so hls.js `liveSyncDurationCount: 2` always hits RAM
-    // even when actual segment durations are slightly shorter than EXT-X-TARGETDURATION.
-    for u in seg_urls.into_iter().rev().take(3) {
+    // Cache last 2 non-gap segments (lightweight, zero bandwidth contention with active channel)
+    for u in seg_urls.into_iter().rev().take(2) {
         if !targets.contains(&u) {
             targets.push(u);
         }
@@ -612,9 +742,9 @@ async fn prewarm_live_edge_assets(
             continue;
         }
         let client_c = client.clone();
+        let hdrs_c = hdrs.cloned();
         set.spawn(async move {
-            let seg_resp = client_c
-                .get(&seg_url)
+            let seg_resp = apply_headers(client_c.get(&seg_url), hdrs_c.as_ref())
                 .timeout(Duration::from_secs(5))
                 .send()
                 .await
@@ -643,10 +773,10 @@ async fn prewarm_live_edge_assets(
     }
 }
 
-/// Selects the variant matching `hls.js` `levels[0]` (`startLevel: 0`):
-/// filters out audio-only renditions when video exists, then sorts by resolution height
-/// ascending (when any variant specifies `RESOLUTION=`), breaking ties by bandwidth ascending.
-/// Returns `(variant_url, optional_audio_group_id)`.
+/// Selects the balanced sweet-spot video variant matching `hls.js` (`startLevel: -1`,
+/// `abrEwmaDefaultEstimate: 2_500_000`): filters out audio-only renditions when video exists,
+/// prefers the highest-quality video variant <= `FAST_START_MAX_BPS` (~720p/1080p) to prevent
+/// jarring 240p->1080p resolution-reset flickers, falling back to the lowest video variant.
 fn pick_fast_start_variant(master: &str, base_url: &Url) -> Option<(String, Option<String>)> {
     struct VariantInfo {
         height: u64,
@@ -667,7 +797,7 @@ fn pick_fast_start_variant(master: &str, base_url: &Url) -> Option<(String, Opti
         if line.starts_with("#EXT-X-STREAM-INF:") {
             let bw = extract_numeric_attr(line, "AVERAGE-BANDWIDTH")
                 .or_else(|| extract_numeric_attr(line, "BANDWIDTH"))
-                .unwrap_or(1_000_000);
+                .unwrap_or(1_500_000);
             let height = extract_resolution_height(line).unwrap_or(0);
             let audio_group = probe::extract_quoted_attr(line, "AUDIO");
             let lower = line.to_lowercase();
@@ -704,16 +834,18 @@ fn pick_fast_start_variant(master: &str, base_url: &Url) -> Option<(String, Opti
     if has_any_video {
         variants.retain(|v| v.has_video);
     }
-    let has_any_height = variants.iter().any(|v| v.height > 0);
-    variants.sort_by_key(|v| {
-        if has_any_height {
-            (v.height, v.bandwidth)
-        } else {
-            (0, v.bandwidth)
-        }
-    });
-    let best = variants.into_iter().next()?;
-    Some((best.url, best.audio_group))
+
+    // Prefer the highest-bandwidth video variant within FAST_START_MAX_BPS (~2.8 Mbps);
+    // otherwise pick the lowest-bandwidth video variant so startup stays fast and glitch-free.
+    let under_cap = variants
+        .iter()
+        .filter(|v| v.bandwidth <= FAST_START_MAX_BPS)
+        .max_by_key(|v| (v.bandwidth, v.height));
+    let best = match under_cap {
+        Some(v) => v,
+        None => variants.iter().min_by_key(|v| (v.bandwidth, v.height))?,
+    };
+    Some((best.url.clone(), best.audio_group.clone()))
 }
 
 fn pick_default_audio_rendition(master: &str, base_url: &Url, group_id: &str) -> Option<String> {
@@ -829,6 +961,7 @@ async fn handle_connection(
     client: Client,
     logos: Arc<LogoStore>,
     streams: Arc<StreamCache>,
+    headers_store: Arc<HeaderStore>,
 ) -> std::io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut buf_reader = BufReader::new(reader);
@@ -883,11 +1016,36 @@ async fn handle_connection(
         }
     };
 
-    let upstream_url = parsed_req
-        .query_pairs()
-        .find(|(k, _)| k == "url")
-        .map(|(_, v)| v.into_owned())
-        .unwrap_or_default();
+    if parsed_req.path().starts_with("/dash/") {
+        return handle_dash_asset(
+            &mut writer,
+            &client,
+            &headers_store,
+            &parsed_req,
+            range_header.as_deref(),
+            method == "HEAD",
+        )
+        .await;
+    }
+
+    let mut upstream_url = String::new();
+    let mut master_url: Option<String> = None;
+    let mut slot: Option<String> = None;
+    let mut hk: Option<String> = None;
+    let mut fresh = false;
+    let mut hls_mode = false;
+
+    for (k, v) in parsed_req.query_pairs() {
+        match k.as_ref() {
+            "url" => upstream_url = v.into_owned(),
+            "master" => master_url = Some(v.into_owned()),
+            "slot" => slot = Some(v.into_owned()),
+            "hk" => hk = Some(v.into_owned()),
+            "fresh" => fresh = v == "1" || v == "true",
+            "mode" => hls_mode = v == "hls",
+            _ => {}
+        }
+    }
 
     if !(upstream_url.starts_with("http://") || upstream_url.starts_with("https://")) {
         write_simple(&mut writer, "400 Bad Request", "text/plain", b"Invalid upstream URL").await?;
@@ -901,8 +1059,14 @@ async fn handle_connection(
                 &mut writer,
                 &client,
                 &streams,
+                &headers_store,
                 port,
                 &upstream_url,
+                master_url.as_deref(),
+                slot.as_deref(),
+                hk.as_deref(),
+                fresh,
+                hls_mode,
                 range_header.as_deref(),
                 method == "HEAD",
             )
@@ -939,18 +1103,124 @@ async fn handle_logo(
     Ok(())
 }
 
+async fn handle_dash_asset(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    client: &Client,
+    headers_store: &HeaderStore,
+    parsed_req: &Url,
+    range: Option<&str>,
+    head_only: bool,
+) -> std::io::Result<()> {
+    // Route: /dash/<hk_or_0>/<b64_base_dir>/<relative_tail>[?query]
+    let rest = parsed_req.path().trim_start_matches("/dash/");
+    let Some((hk_seg, after_hk)) = rest.split_once('/') else {
+        return write_simple(writer, "400 Bad Request", "text/plain", b"Bad DASH route").await;
+    };
+    let Some((b64_dir, tail)) = after_hk.split_once('/') else {
+        return write_simple(writer, "400 Bad Request", "text/plain", b"Bad DASH base").await;
+    };
+    let Some(base_bytes) = b64url_decode(b64_dir) else {
+        return write_simple(writer, "400 Bad Request", "text/plain", b"Bad base64").await;
+    };
+    let Ok(base_str) = String::from_utf8(base_bytes) else {
+        return write_simple(writer, "400 Bad Request", "text/plain", b"Bad UTF-8").await;
+    };
+    let Ok(base_url) = Url::parse(&base_str) else {
+        return write_simple(writer, "400 Bad Request", "text/plain", b"Bad base URL").await;
+    };
+    let rel_with_query = match parsed_req.query() {
+        Some(q) if !q.is_empty() => format!("{}?{}", tail, q),
+        _ => tail.to_string(),
+    };
+    let Ok(upstream) = base_url.join(&rel_with_query) else {
+        return write_simple(writer, "400 Bad Request", "text/plain", b"Bad join").await;
+    };
+
+    let (hdrs, _) = headers_store.resolve(upstream.as_str(), Some(hk_seg), None);
+    let mut req = apply_headers(client.get(upstream.as_str()), hdrs.as_ref());
+    if let Some(r) = range {
+        req = req.header("Range", r);
+    }
+    let mut resp = match req.send().await {
+        Ok(r) => r,
+        Err(_) => return write_simple(writer, "502 Bad Gateway", "text/plain", b"Upstream error").await,
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let status_line = format!("{} {}", status.as_u16(), status.canonical_reason().unwrap_or("Error"));
+        return write_simple(writer, &status_line, "text/plain", b"").await;
+    }
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let mut header = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("OK"),
+        ct
+    );
+    if !resp.headers().contains_key("content-encoding") {
+        if let Some(cl) = resp.content_length() {
+            header.push_str(&format!("Content-Length: {}\r\n", cl));
+        }
+    }
+    if let Some(cr) = resp.headers().get("content-range").and_then(|v| v.to_str().ok()) {
+        header.push_str(&format!("Content-Range: {}\r\n", cr));
+    }
+    header.push_str("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+    writer.write_all(header.as_bytes()).await?;
+    if head_only {
+        return Ok(());
+    }
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if writer.write_all(&chunk).await.is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle_stream(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     client: &Client,
     streams: &StreamCache,
+    headers_store: &HeaderStore,
     port: u16,
     url: &str,
+    master_url: Option<&str>,
+    slot: Option<&str>,
+    hk: Option<&str>,
+    fresh: bool,
+    hls_mode: bool,
     range: Option<&str>,
     head_only: bool,
 ) -> std::io::Result<()> {
+    if fresh {
+        streams.clear_session_aliases_for(url);
+        if let Some(m) = master_url {
+            streams.clear_session_aliases_for(m);
+        }
+    }
+
+    let (hdrs, effective_hk) = headers_store.resolve(url, hk, master_url);
+
+    // Resolve active refreshed session URL if this media playlist belongs to a master with expiring tokens
+    let mut effective_url = if !fresh {
+        match (master_url, slot) {
+            (Some(m), Some(s)) => streams.get_session_alias(m, s).unwrap_or_else(|| url.to_string()),
+            _ => url.to_string(),
+        }
+    } else {
+        url.to_string()
+    };
+
     // Instant RAM cache hit for pre-warmed master manifests, media manifests, keys, & live segments!
-    if range.is_none() {
-        if let Some((ct, cached_body)) = streams.get(url) {
+    if !fresh && range.is_none() {
+        if let Some((ct, cached_body)) = streams.get(&effective_url) {
             let header = format!(
                 "HTTP/1.1 200 OK\r\n\
                  Content-Type: {}\r\n\
@@ -969,12 +1239,37 @@ async fn handle_stream(
         }
     }
 
-    let mut req = client.get(url);
-    if let Some(r) = range {
-        req = req.header("Range", r);
+    let send_upstream = |target_url: &str| {
+        let mut req = apply_headers(client.get(target_url), hdrs.as_ref());
+        if let Some(r) = range {
+            req = req.header("Range", r);
+        }
+        req.send()
+    };
+
+    let mut resp_res = send_upstream(&effective_url).await;
+
+    // SEAMLESS SESSION AUTO-RENEWAL:
+    // If a variant/media playlist (e.g. Nimble `?nimblesessionid=...`, Flussonic `?token=...`,
+    // Wowza `chunklist_w...`) expired with 401/403/404/410 or dropped connection, transparently
+    // re-fetch the parent master playlist upstream, extract the brand-new session URL for this
+    // exact variant slot, cache the alias, and retry seamlessly — hls.js never even drops a frame!
+    let should_renew_session = match &resp_res {
+        Err(_) => true,
+        Ok(r) => matches!(r.status().as_u16(), 401 | 403 | 404 | 410),
+    };
+    if should_renew_session {
+        if let (Some(m_url), Some(s_id)) = (master_url, slot) {
+            if let Some(renewed_url) =
+                refresh_master_slot(client, streams, hdrs.as_ref(), m_url, s_id).await
+            {
+                effective_url = renewed_url;
+                resp_res = send_upstream(&effective_url).await;
+            }
+        }
     }
 
-    let mut resp = match req.send().await {
+    let mut resp = match resp_res {
         Ok(r) => r,
         Err(_) => {
             return write_simple(writer, "502 Bad Gateway", "text/plain", b"Upstream error").await;
@@ -999,59 +1294,136 @@ async fn handle_stream(
         return write_simple(writer, &status_line, "text/plain", b"").await;
     }
 
-    let looks_like_hls = content_type.to_lowercase().contains("mpegurl")
-        || final_url.path().to_lowercase().ends_with(".m3u8")
-        || final_url.path().to_lowercase().ends_with(".m3u");
+    let ct_lower = content_type.to_lowercase();
+    let path_lower = final_url.path().to_lowercase();
+    let looks_like_hls = ct_lower.contains("mpegurl")
+        || path_lower.ends_with(".m3u8")
+        || path_lower.ends_with(".m3u");
+    let looks_like_dash = ct_lower.contains("dash+xml") || path_lower.ends_with(".mpd");
+
+    // Fast-fail for hls.js root manifest probe (`&mode=hls`): never let hls.js hang for 8s
+    // downloading an infinite live `.ts`/`.mp3` or `.mpd` stream as text!
+    if hls_mode && !looks_like_hls && (looks_like_dash || ct_lower.starts_with("video/") || ct_lower.starts_with("audio/")) {
+        return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
+    }
+
+    if looks_like_dash && !hls_mode {
+        let bytes = match resp.bytes().await {
+            Ok(b) if b.len() <= 2_000_000 => b,
+            _ => return write_simple(writer, "502 Bad Gateway", "text/plain", b"").await,
+        };
+        return write_dash_response(writer, port, &final_url, &bytes, effective_hk.as_deref(), head_only).await;
+    }
+
+    // Also sniff extensionless/text-typed responses (e.g. /live/stream.php) for #EXTM3U or <MPD
+    // so relative URIs are rewritten cleanly instead of 404ing against localhost.
+    let maybe_sniff = !looks_like_hls
+        && !looks_like_dash
+        && !head_only
+        && range.is_none()
+        && !ct_lower.starts_with("video/")
+        && !ct_lower.starts_with("audio/")
+        && resp.content_length().map(|n| n <= 1_500_000).unwrap_or(true);
 
     if looks_like_hls {
         let bytes = match resp.bytes().await {
             Ok(b) if b.len() <= 2_000_000 => b,
             _ => return write_simple(writer, "502 Bad Gateway", "text/plain", b"").await,
         };
-        let text = String::from_utf8_lossy(&bytes);
-        if text.trim_start().starts_with("#EXTM3U") {
-            let is_master = text.contains("#EXT-X-STREAM-INF");
-            let rewritten = rewrite_hls_manifest(&text, &final_url, port);
-            let out = rewritten.as_bytes();
-            // Cache master manifests for 60s so zapping back and forth is instant!
-            if is_master {
-                streams.put(
-                    url.to_string(),
-                    "application/vnd.apple.mpegurl".to_string(),
-                    out.to_vec(),
-                    MASTER_TTL,
+        return write_maybe_hls_response(
+            writer,
+            streams,
+            port,
+            url,
+            &final_url,
+            &content_type,
+            &bytes,
+            effective_hk.as_deref(),
+            hls_mode,
+            head_only,
+        )
+        .await;
+    }
+
+    if maybe_sniff {
+        if let Ok(Some(first_chunk)) = resp.chunk().await {
+            let trimmed_start = first_chunk
+                .iter()
+                .position(|b| !b.is_ascii_whitespace())
+                .map(|i| &first_chunk[i..])
+                .unwrap_or(&[]);
+            let head_str = String::from_utf8_lossy(&trimmed_start[..trimmed_start.len().min(256)]);
+
+            if trimmed_start.starts_with(b"#EXTM3U") {
+                let mut buf = Vec::with_capacity(first_chunk.len() + 8192);
+                buf.extend_from_slice(&first_chunk);
+                while let Ok(Some(chunk)) = resp.chunk().await {
+                    if buf.len() + chunk.len() > 2_000_000 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+                return write_maybe_hls_response(
+                    writer,
+                    streams,
+                    port,
+                    url,
+                    &final_url,
+                    &content_type,
+                    &buf,
+                    effective_hk.as_deref(),
+                    hls_mode,
                     false,
-                );
+                )
+                .await;
             }
-            let header = format!(
-                "HTTP/1.1 200 OK\r\n\
-                 Content-Type: application/vnd.apple.mpegurl\r\n\
-                 Content-Length: {}\r\n\
-                 Access-Control-Allow-Origin: *\r\n\
-                 Cache-Control: no-cache\r\n\
-                 Connection: close\r\n\r\n",
-                out.len()
+
+            if hls_mode {
+                return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
+            }
+
+            if head_str.contains("<MPD") {
+                let mut buf = Vec::with_capacity(first_chunk.len() + 8192);
+                buf.extend_from_slice(&first_chunk);
+                while let Ok(Some(chunk)) = resp.chunk().await {
+                    if buf.len() + chunk.len() > 2_000_000 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+                return write_dash_response(writer, port, &final_url, &buf, effective_hk.as_deref(), false).await;
+            }
+
+            // Direct non-HLS stream — stream header + already-read first chunk + remaining chunks cleanly
+            let mut header = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or("OK"),
+                content_type
             );
+            if !resp.headers().contains_key("content-encoding") {
+                if let Some(cl) = resp.content_length() {
+                    header.push_str(&format!("Content-Length: {}\r\n", cl));
+                }
+            }
+            if let Some(cr) = resp.headers().get("content-range").and_then(|v| v.to_str().ok()) {
+                header.push_str(&format!("Content-Range: {}\r\n", cr));
+            }
+            header.push_str("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
             writer.write_all(header.as_bytes()).await?;
-            if !head_only {
-                writer.write_all(out).await?;
+            if writer.write_all(&first_chunk).await.is_ok() {
+                while let Ok(Some(chunk)) = resp.chunk().await {
+                    if writer.write_all(&chunk).await.is_err() {
+                        break;
+                    }
+                }
             }
             return Ok(());
         }
-        let header = format!(
-            "HTTP/1.1 200 OK\r\n\
-             Content-Type: {}\r\n\
-             Content-Length: {}\r\n\
-             Access-Control-Allow-Origin: *\r\n\
-             Connection: close\r\n\r\n",
-            content_type,
-            bytes.len()
-        );
-        writer.write_all(header.as_bytes()).await?;
-        if !head_only {
-            writer.write_all(&bytes).await?;
-        }
-        return Ok(());
+    }
+
+    if hls_mode {
+        return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
     }
 
     let status_line = format!(
@@ -1061,8 +1433,11 @@ async fn handle_stream(
     );
     let mut header = status_line;
     header.push_str(&format!("Content-Type: {}\r\n", content_type));
-    if let Some(cl) = resp.headers().get("content-length").and_then(|v| v.to_str().ok()) {
-        header.push_str(&format!("Content-Length: {}\r\n", cl));
+    // Never forward upstream Content-Length if response was compressed/decoded transparently
+    if !resp.headers().contains_key("content-encoding") {
+        if let Some(cl) = resp.content_length() {
+            header.push_str(&format!("Content-Length: {}\r\n", cl));
+        }
     }
     if let Some(cr) = resp.headers().get("content-range").and_then(|v| v.to_str().ok()) {
         header.push_str(&format!("Content-Range: {}\r\n", cr));
@@ -1083,8 +1458,159 @@ async fn handle_stream(
     Ok(())
 }
 
+async fn refresh_master_slot(
+    client: &Client,
+    streams: &StreamCache,
+    hdrs: Option<&StreamHeaders>,
+    master_url: &str,
+    slot: &str,
+) -> Option<String> {
+    let resp = apply_headers(client.get(master_url), hdrs)
+        .timeout(Duration::from_secs(7))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let final_url = resp.url().clone();
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() > 1_500_000 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    if !text.trim_start().starts_with("#EXTM3U") {
+        return None;
+    }
+    let fresh_url = extract_master_slot_url(&text, &final_url, slot)?;
+    streams.set_session_alias(master_url, slot, fresh_url.clone());
+    Some(fresh_url)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn write_maybe_hls_response(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    streams: &StreamCache,
+    port: u16,
+    url: &str,
+    final_url: &Url,
+    content_type: &str,
+    bytes: &[u8],
+    hk: Option<&str>,
+    hls_mode: bool,
+    head_only: bool,
+) -> std::io::Result<()> {
+    let text = String::from_utf8_lossy(bytes);
+    if text.trim_start().starts_with("#EXTM3U") {
+        let is_master = text.contains("#EXT-X-STREAM-INF");
+        let dynamic_session = is_master && has_dynamic_session_token(&text);
+        let rewritten = rewrite_hls_manifest_with_context(
+            &text,
+            final_url,
+            port,
+            if is_master { Some(url) } else { None },
+            hk,
+        );
+        let out = rewritten.as_bytes();
+        // Never cache dynamic-session master playlists (`nimblesessionid=`, `token=`, etc.)
+        // on live requests so reconnects always receive fresh tokens.
+        if is_master && !dynamic_session {
+            streams.put(
+                url.to_string(),
+                "application/vnd.apple.mpegurl".to_string(),
+                out.to_vec(),
+                MASTER_TTL,
+                false,
+            );
+        }
+        let header = format!(
+            "HTTP/1.1 200 OK\r\n\
+             Content-Type: application/vnd.apple.mpegurl\r\n\
+             Content-Length: {}\r\n\
+             Access-Control-Allow-Origin: *\r\n\
+             Cache-Control: no-cache\r\n\
+             Connection: close\r\n\r\n",
+            out.len()
+        );
+        writer.write_all(header.as_bytes()).await?;
+        if !head_only {
+            writer.write_all(out).await?;
+        }
+        return Ok(());
+    }
+    if hls_mode {
+        return write_simple(writer, "415 Unsupported Media Type", "text/plain", b"Not HLS").await;
+    }
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: {}\r\n\
+         Content-Length: {}\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Connection: close\r\n\r\n",
+        content_type,
+        bytes.len()
+    );
+    writer.write_all(header.as_bytes()).await?;
+    if !head_only {
+        writer.write_all(bytes).await?;
+    }
+    Ok(())
+}
+
+async fn write_dash_response(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    port: u16,
+    final_url: &Url,
+    bytes: &[u8],
+    hk: Option<&str>,
+    head_only: bool,
+) -> std::io::Result<()> {
+    let text = String::from_utf8_lossy(bytes);
+    let rewritten = rewrite_dash_manifest(&text, final_url, port, hk);
+    let out = rewritten.as_bytes();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: application/dash+xml\r\n\
+         Content-Length: {}\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Cache-Control: no-cache\r\n\
+         Connection: close\r\n\r\n",
+        out.len()
+    );
+    writer.write_all(header.as_bytes()).await?;
+    if !head_only {
+        writer.write_all(out).await?;
+    }
+    Ok(())
+}
+
+pub fn has_dynamic_session_token(manifest: &str) -> bool {
+    let lower = manifest.to_ascii_lowercase();
+    lower.contains("nimblesessionid=")
+        || lower.contains("wmsauthsign=")
+        || lower.contains("token=")
+        || lower.contains("hdnts=")
+        || lower.contains("sessionid=")
+        || lower.contains("session=")
+        || lower.contains("expires=")
+}
+
 pub fn rewrite_hls_manifest(manifest: &str, base_url: &Url, port: u16) -> String {
+    rewrite_hls_manifest_with_context(manifest, base_url, port, None, None)
+}
+
+pub fn rewrite_hls_manifest_with_context(
+    manifest: &str,
+    base_url: &Url,
+    port: u16,
+    master_url: Option<&str>,
+    hk: Option<&str>,
+) -> String {
     let mut out = String::with_capacity(manifest.len() + 512);
+    let mut expect_variant_uri = false;
+    let mut variant_idx: usize = 0;
+    let mut media_idx: usize = 0;
+
     for raw_line in manifest.lines() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
@@ -1092,8 +1618,26 @@ pub fn rewrite_hls_manifest(manifest: &str, base_url: &Url, port: u16) -> String
             continue;
         }
         if trimmed.starts_with('#') {
+            if trimmed.starts_with("#EXT-X-STREAM-INF") {
+                expect_variant_uri = true;
+            }
             if trimmed.contains("URI=\"") {
-                out.push_str(&rewrite_uri_attribute(trimmed, base_url, port));
+                let is_media_tag = master_url.is_some() && trimmed.starts_with("#EXT-X-MEDIA:");
+                let media_slot = if is_media_tag {
+                    let s = format!("m{}", media_idx);
+                    media_idx += 1;
+                    Some(s)
+                } else {
+                    None
+                };
+                out.push_str(&rewrite_uri_attributes(
+                    trimmed,
+                    base_url,
+                    port,
+                    if is_media_tag { master_url } else { None },
+                    media_slot.as_deref(),
+                    hk,
+                ));
             } else {
                 out.push_str(trimmed);
             }
@@ -1101,8 +1645,22 @@ pub fn rewrite_hls_manifest(manifest: &str, base_url: &Url, port: u16) -> String
             continue;
         }
         if let Ok(resolved) = base_url.join(trimmed) {
-            out.push_str(&proxy_stream_url(port, resolved.as_str()));
+            if expect_variant_uri {
+                expect_variant_uri = false;
+                let v_slot = format!("v{}", variant_idx);
+                variant_idx += 1;
+                out.push_str(&proxy_stream_url_opts(
+                    port,
+                    resolved.as_str(),
+                    master_url,
+                    master_url.map(|_| v_slot.as_str()),
+                    hk,
+                ));
+            } else {
+                out.push_str(&proxy_stream_url_opts(port, resolved.as_str(), None, None, hk));
+            }
         } else {
+            expect_variant_uri = false;
             out.push_str(trimmed);
         }
         out.push('\n');
@@ -1110,25 +1668,225 @@ pub fn rewrite_hls_manifest(manifest: &str, base_url: &Url, port: u16) -> String
     out
 }
 
-fn rewrite_uri_attribute(line: &str, base_url: &Url, port: u16) -> String {
-    let Some(start_key) = line.find("URI=\"") else {
-        return line.to_string();
-    };
-    let val_start = start_key + 5;
-    let Some(rel_end) = line[val_start..].find('"') else {
-        return line.to_string();
-    };
-    let val_end = val_start + rel_end;
-    let uri_val = &line[val_start..val_end];
-    let Ok(resolved) = base_url.join(uri_val) else {
-        return line.to_string();
-    };
-    let proxied = proxy_stream_url(port, resolved.as_str());
-    format!("{}{}{}", &line[..val_start], proxied, &line[val_end..])
+pub fn extract_master_slot_url(manifest: &str, base_url: &Url, wanted_slot: &str) -> Option<String> {
+    let mut expect_variant_uri = false;
+    let mut variant_idx: usize = 0;
+    let mut media_idx: usize = 0;
+    let mut first_variant: Option<String> = None;
+
+    for raw_line in manifest.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if trimmed.starts_with("#EXT-X-STREAM-INF") {
+                expect_variant_uri = true;
+            } else if trimmed.starts_with("#EXT-X-MEDIA:") && trimmed.contains("URI=\"") {
+                let slot_name = format!("m{}", media_idx);
+                media_idx += 1;
+                if slot_name == wanted_slot {
+                    if let Some(uri) = probe::extract_quoted_attr(trimmed, "URI") {
+                        return base_url.join(&uri).ok().map(|u| u.to_string());
+                    }
+                }
+            }
+            continue;
+        }
+        if expect_variant_uri {
+            expect_variant_uri = false;
+            let slot_name = format!("v{}", variant_idx);
+            variant_idx += 1;
+            if let Ok(resolved) = base_url.join(trimmed) {
+                let s = resolved.to_string();
+                if first_variant.is_none() {
+                    first_variant = Some(s.clone());
+                }
+                if slot_name == wanted_slot {
+                    return Some(s);
+                }
+            }
+        }
+    }
+    if wanted_slot.starts_with('v') {
+        first_variant
+    } else {
+        None
+    }
+}
+
+fn rewrite_uri_attributes(
+    line: &str,
+    base_url: &Url,
+    port: u16,
+    master_url: Option<&str>,
+    slot: Option<&str>,
+    hk: Option<&str>,
+) -> String {
+    let mut out = String::with_capacity(line.len() + 64);
+    let mut rest = line;
+    while let Some(pos) = rest.find("URI=\"") {
+        let val_start = pos + 5;
+        out.push_str(&rest[..val_start]);
+        let after = &rest[val_start..];
+        let Some(rel_end) = after.find('"') else {
+            out.push_str(after);
+            return out;
+        };
+        let uri_val = &after[..rel_end];
+        if let Ok(resolved) = base_url.join(uri_val) {
+            out.push_str(&proxy_stream_url_opts(
+                port,
+                resolved.as_str(),
+                master_url,
+                slot,
+                hk,
+            ));
+        } else {
+            out.push_str(uri_val);
+        }
+        out.push('"');
+        rest = &after[rel_end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn rewrite_dash_manifest(mpd: &str, final_url: &Url, port: u16, hk: Option<&str>) -> String {
+    let hk_seg = hk.filter(|s| !s.is_empty()).unwrap_or("0");
+    let mut dir_url = final_url.clone();
+    dir_url.set_query(None);
+    dir_url.set_fragment(None);
+    if let Ok(joined) = dir_url.join("./") {
+        dir_url = joined;
+    }
+    let proxy_base = format!(
+        "http://127.0.0.1:{}/dash/{}/{}/",
+        port,
+        hk_seg,
+        b64url_encode(dir_url.as_str().as_bytes())
+    );
+
+    // If manifest already has an absolute http(s) <BaseURL>, proxy it; otherwise inject <BaseURL>
+    // right after <MPD ...> so GStreamer's dashdemux2 resolves relative segments via localhost proxy.
+    if let Some(start) = mpd.find("<BaseURL>") {
+        if let Some(rel_end) = mpd[start + 9..].find("</BaseURL>") {
+            let existing = mpd[start + 9..start + 9 + rel_end].trim();
+            if let Ok(resolved) = final_url.join(existing) {
+                let mut r_str = resolved.to_string();
+                if !r_str.ends_with('/') {
+                    r_str.push('/');
+                }
+                let proxied = format!(
+                    "http://127.0.0.1:{}/dash/{}/{}/",
+                    port,
+                    hk_seg,
+                    b64url_encode(r_str.as_bytes())
+                );
+                let mut out = String::with_capacity(mpd.len() + 128);
+                out.push_str(&mpd[..start + 9]);
+                out.push_str(&proxied);
+                out.push_str(&mpd[start + 9 + rel_end..]);
+                return out;
+            }
+        }
+    }
+
+    if let Some(mpd_pos) = mpd.find("<MPD") {
+        if let Some(gt_rel) = mpd[mpd_pos..].find('>') {
+            let insert_at = mpd_pos + gt_rel + 1;
+            let mut out = String::with_capacity(mpd.len() + proxy_base.len() + 32);
+            out.push_str(&mpd[..insert_at]);
+            out.push_str("<BaseURL>");
+            out.push_str(&proxy_base);
+            out.push_str("</BaseURL>");
+            out.push_str(&mpd[insert_at..]);
+            return out;
+        }
+    }
+    mpd.to_string()
 }
 
 pub fn proxy_stream_url(port: u16, upstream: &str) -> String {
-    format!("http://127.0.0.1:{}/stream?url={}", port, percent_encode(upstream))
+    proxy_stream_url_opts(port, upstream, None, None, None)
+}
+
+fn proxy_stream_url_opts(
+    port: u16,
+    upstream: &str,
+    master_url: Option<&str>,
+    slot: Option<&str>,
+    hk: Option<&str>,
+) -> String {
+    let mut out = format!("http://127.0.0.1:{}/stream?url={}", port, percent_encode(upstream));
+    if let (Some(m), Some(s)) = (master_url, slot) {
+        out.push_str("&master=");
+        out.push_str(&percent_encode(m));
+        out.push_str("&slot=");
+        out.push_str(s);
+    }
+    if let Some(k) = hk {
+        if !k.is_empty() && k != "0" {
+            out.push_str("&hk=");
+            out.push_str(k);
+        }
+    }
+    out
+}
+
+fn b64url_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        }
+        if i + 2 < input.len() {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let mut vals = Vec::with_capacity(input.len());
+    for b in input.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            b'=' => continue,
+            _ => return None,
+        };
+        vals.push(v);
+    }
+    let mut out = Vec::with_capacity((vals.len() * 3) / 4);
+    let mut i = 0;
+    while i + 1 < vals.len() {
+        let a = vals[i] as u32;
+        let b = vals[i + 1] as u32;
+        out.push(((a << 2) | (b >> 4)) as u8);
+        if i + 2 < vals.len() {
+            let c = vals[i + 2] as u32;
+            out.push((((b & 0x0F) << 4) | (c >> 2)) as u8);
+            if i + 3 < vals.len() {
+                let d = vals[i + 3] as u32;
+                out.push((((c & 0x03) << 6) | d) as u8);
+            }
+        }
+        i += 4;
+    }
+    Some(out)
 }
 
 fn percent_encode(s: &str) -> String {
@@ -1216,19 +1974,22 @@ mod tests {
     }
 
     #[test]
-    fn picks_lowest_video_variant_and_default_audio_matching_hlsjs() {
+    fn picks_sweet_spot_video_variant_and_default_audio_matching_hlsjs() {
         let base = Url::parse("https://cdn.example.com/live/master.m3u8").unwrap();
         let master = "#EXTM3U\n\
             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Alt\",URI=\"audio_alt.m3u8\"\n\
             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Main\",DEFAULT=YES,URI=\"audio_main.m3u8\"\n\
             #EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n\
             audio_only.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=3840x2160,AUDIO=\"aud\"\n\
+            4k.m3u8\n\
             #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1920x1080,AUDIO=\"aud\"\n\
             1080p.m3u8\n\
             #EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=640x360,AUDIO=\"aud\"\n\
             360p.m3u8\n";
         let (picked, audio_group) = pick_fast_start_variant(master, &base).unwrap();
-        assert_eq!("https://cdn.example.com/live/360p.m3u8", picked);
+        // Picks 1080p (<= 2.8 Mbps sweet spot) rather than blurry 360p or heavy 4K!
+        assert_eq!("https://cdn.example.com/live/1080p.m3u8", picked);
         assert_eq!(Some("aud".to_string()), audio_group);
         let audio = pick_default_audio_rendition(master, &base, "aud").unwrap();
         assert_eq!("https://cdn.example.com/live/audio_main.m3u8", audio);
@@ -1256,5 +2017,31 @@ mod tests {
         assert!(cache.get("http://x/live.m3u8").is_none()); // consumed!
         assert!(cache.get("http://x/seg1.ts").is_some());
         assert!(cache.get("http://x/seg1.ts").is_some()); // retained until TTL!
+    }
+
+    #[test]
+    fn master_rewrite_tags_session_slots_and_extracts_refreshed_variant() {
+        let master_url = "https://app.ncare.live/ch/playlist.m3u8";
+        let base = Url::parse(master_url).unwrap();
+        let m1 = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nchunks.m3u8?nimblesessionid=111\n";
+        assert!(has_dynamic_session_token(m1));
+        let rewritten = rewrite_hls_manifest_with_context(m1, &base, 45678, Some(master_url), Some("abcd1234"));
+        assert!(rewritten.contains("&master=https%3A%2F%2Fapp.ncare.live%2Fch%2Fplaylist.m3u8&slot=v0&hk=abcd1234"));
+
+        let m2 = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nchunks.m3u8?nimblesessionid=222\n";
+        let fresh = extract_master_slot_url(m2, &base, "v0").unwrap();
+        assert_eq!("https://app.ncare.live/ch/chunks.m3u8?nimblesessionid=222", fresh);
+    }
+
+    #[test]
+    fn dash_mpd_injects_proxy_base_url_and_base64_roundtrips() {
+        let mpd = "<?xml version=\"1.0\"?><MPD type=\"dynamic\"><Period><AdaptationSet/></Period></MPD>";
+        let url = Url::parse("https://cdn.example.com/live/ch1/manifest.mpd?auth=1").unwrap();
+        let out = rewrite_dash_manifest(mpd, &url, 45678, None);
+        assert!(out.contains("<BaseURL>http://127.0.0.1:45678/dash/0/"));
+        let start = out.find("/dash/0/").unwrap() + 8;
+        let end = out[start..].find('/').unwrap() + start;
+        let decoded = String::from_utf8(b64url_decode(&out[start..end]).unwrap()).unwrap();
+        assert_eq!("https://cdn.example.com/live/ch1/", decoded);
     }
 }

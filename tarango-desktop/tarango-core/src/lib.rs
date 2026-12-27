@@ -6,5 +6,6 @@ pub mod m3u;
 pub mod policy;
 pub mod probe;
 pub mod proxy;
+pub mod recorder;
 pub mod repo;
 pub mod sources;

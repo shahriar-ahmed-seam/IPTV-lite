@@ -6,7 +6,7 @@ description = "Core IPTV channel guide, stream probe, stale-while-revalidate cac
 
 [dependencies]
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "cookies"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 url = "2"
