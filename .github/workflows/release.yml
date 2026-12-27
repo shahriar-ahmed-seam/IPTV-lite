@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-android:
-    name: Build Android TV APK
+    name: Build Android TV & Phone APKs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,19 +38,21 @@ jobs:
             keytool -genkeypair -v -keystore app/release.keystore -alias bdlivetv -keyalg RSA -keysize 2048 -validity 10000 -storepass bdlivetv2026 -keypass bdlivetv2026 -dname "CN=Tarango, OU=IPTV, O=Tarango, L=Dhaka, ST=Dhaka, C=BD"
           fi
 
-      - name: Run Android Unit Tests & Build Release APK
-        run: ./gradlew testDebugUnitTest assembleRelease
+      - name: Run Android Unit Tests & Build TV + Phone Release APKs
+        run: ./gradlew :app:testDebugUnitTest :mobile:testDebugUnitTest :app:assembleRelease :mobile:assembleRelease
 
-      - name: Stage Android APK artifact
+      - name: Stage Android APK artifacts
         run: |
           mkdir -p build-artifacts
           cp app/build/outputs/apk/release/app-release.apk build-artifacts/tarango-android-tv.apk
+          cp mobile/build/outputs/apk/release/mobile-release.apk build-artifacts/tarango-android-phone.apk
+          ls -lh build-artifacts/
 
-      - name: Upload Android APK artifact
+      - name: Upload Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: build-artifacts/tarango-android-tv.apk
+          path: build-artifacts/*.apk
           if-no-files-found: error
 
   build-desktop-linux:
@@ -195,6 +197,7 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: Tarango ${{ steps.tag.outputs.tag }}
           files: |
+            release-assets/tarango-android-phone.apk
             release-assets/tarango-android-tv.apk
             release-assets/*.AppImage
             release-assets/*.deb
@@ -204,17 +207,18 @@ jobs:
           body: |
             ## Tarango Release ${{ steps.tag.outputs.tag }}
 
-            ### Android TV Box & Phone (Low-Spec Optimized)
+            ### Android Apps (Phone + Low-Spec TV Box)
 
-            | File | Platform | Architecture | Description |
+            | File | Target Device | Package ID | Description |
             |---|---|---|---|
-            | **`tarango-android-tv.apk`** | Android TV / Android Box / Phone | Universal | Ultra-lightweight APK for Android 5.0+ & 1 GB RAM TV boxes |
+            | **`tarango-android-phone.apk`** | **Android Phone / Tablet (Android 7.0+)** | `com.lean.tarango.mobile` | **NEW!** Dedicated touch-first dark-glass phone app with full Desktop v1.6.0 parity |
+            | **`tarango-android-tv.apk`** | **Android TV / TV Box (Android 5.0+, 1 GB RAM)** | `com.lean.iptv` | Ultra-lightweight D-pad TV Box app (installs side-by-side without replacing the Phone app) |
 
-            #### Android Highlights
-            - **Persistent Stale-While-Revalidate Cache**: Previously verified channels appear immediately on startup across restarts, reboots, and days of inactivity — cache expiry only triggers background revalidation, never hiding channels.
-            - **False-Negative & Mass-Failure Protection**: Offline/DNS/timeout hiccups never wipe channels; removals require multiple spaced failures with proven live connectivity, and unavailable channels auto-retry and restore.
-            - **Smooth Incremental Updates**: `DiffUtil` grid updates preserve scroll position and TV D-pad focus; background verification pauses during playback and resumes on return.
-            - **Seamless Upgrade**: Existing v1.3.1 users automatically retain their cached channels.
+            #### New Android Phone App Highlights (`tarango-android-phone.apk`)
+            - **Apple TV / iOS Dark-Glass Touch UI**: Crisp Sunset Wave logo, responsive 2-column portrait / 4-column landscape card grid, quality badges (`1080p`/`720p`/`4K`), and gallery-hidden encrypted `.logo_bin/*.tlg` logo cache.
+            - **Local & Global IPTV Modes**: Separate persistent stale-while-revalidate caches, independent live checking activity bars, 17 Global categories, 8 Region filter pills, searchable Country Picker, Continue Watching pill, Recently Watched (`সাম্প্রতিক`), and Custom M3U playlists.
+            - **Bulletproof Playback Engine**: Embedded localhost stream proxy with `#EXTVLCOPT` header support, automatic Chrome UA fallback, seamless HLS short-session token auto-renewal (`?nimblesessionid=`, `?token=`), neighbor pre-warming, silent auto-reconnect, and verified backup failover.
+            - **Premium Touch Video Player**: 1.5s auto-hiding compact controls, in-player Favorite (`★`), Native Android PiP with remote controls, brightness/volume + 200% audio boost gestures, `-10s` / `● LIVE` timeshift, Last-Channel Flip, Slide-over Channel Drawer, Quality/Aspect/Sleep Timer/Live Stats HUD, Screen Lock, Zero-CPU `.ts` Live Recorder (`Movies/Tarango/`), PNG Snapshot (`Pictures/Tarango/`), and **2× / 4× Multi-View Split Screen**.
 
             ---
 
@@ -227,8 +231,5 @@ jobs:
             | **`Tarango_*_x64-setup.exe`** | Windows 10 / 11 | NSIS Installer | 64-bit Windows installer |
 
             #### Desktop Highlights
-            - **Rebuilt in Rust + Tauri v2** matching the exact Android Bangla UI, categories, search, favorites, custom sources, and stale-while-revalidate caching engine.
-            - **Global IPTV Mode (Earth Globe Icon)**: Click the globe icon to switch to a separate Global channel guide powered by [`iptv-org/iptv`](https://github.com/iptv-org/iptv) with its own persistent cache; click again to return to your exact previous local state.
-            - **High-Speed Parallel Batch Verification**: 24–32 parallel Rust async probe workers for rapid PC stream verification + built-in local HLS/logo proxy.
-            - **Detached Resizable Picture-in-Picture Pop-Up Viewer (`P`)**: Floating Always-on-Top mini-player with one-click minimize and `R` restore to main player.
-            - **Full Desktop Keyboard Shortcuts**: `Space` play/pause, `F`/`F11` fullscreen, `P` PiP, `R` restore, `M` mute, `↑`/`↓` or `[`/`]` zapping, `←`/`→` volume, `0-9` number jump, `G` Global toggle.
+            - **Rust + Tauri v2** with Local & Global IPTV modes, 17 Global categories, 8 region pills, Country Picker, Multi-View Split Screen, Picture-in-Picture Pop-Up Viewer (`P`), Live Recording, and full keyboard shortcuts.
+            - **Rock-Solid Streaming**: Seamless HLS session auto-renewal, infinite live `.ts`/HTTP playback, hardware/SIMD flicker-free decoding, and atomic thread-safe cache persistence.

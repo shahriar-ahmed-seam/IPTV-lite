@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FF6E35</color>
+
+    <!-- Canvas & Dark-Glass Surfaces -->
+    <color name="bg_canvas">#090C12</color>
+    <color name="bg_surface">#10151F</color>
+    <color name="bg_card">#131A26</color>
+    <color name="bg_card_pressed">#1C2637</color>
+    <color name="bg_glass">#D9111824</color>
+    <color name="bg_glass_light">#CC182131</color>
+    <color name="bg_pill">#182030</color>
+    <color name="bg_logo_stage">#0D121B</color>
+
+    <!-- Hairline Borders -->
+    <color name="border_subtle">#1EFFFFFF</color>
+    <color name="border_strong">#33FFFFFF</color>
+
+    <!-- Text Hierarchy -->
+    <color name="text_primary">#F4F7FB</color>
+    <color name="text_secondary">#A6B4C8</color>
+    <color name="text_muted">#6E7E95</color>
+
+    <!-- Local Mode (Teal) -->
+    <color name="accent_local">#2DD4BF</color>
+    <color name="accent_local_soft">#242DD4BF</color>
+    <color name="accent_local_border">#662DD4BF</color>
+
+    <!-- Global Mode (Azure) -->
+    <color name="accent_global">#38BDF8</color>
+    <color name="accent_global_soft">#2438BDF8</color>
+    <color name="accent_global_border">#6638BDF8</color>
+
+    <!-- Semantic Accents -->
+    <color name="star_gold">#FBBF24</color>
+    <color name="star_muted">#5A6980</color>
+    <color name="live_red">#EF4444</color>
+    <color name="warn_amber">#F59E0B</color>
+    <color name="quality_bg">#24FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">তরঙ্গ</string>
+    <string name="mode_local">স্থানীয়</string>
+    <string name="mode_global">বিশ্ব</string>
+    <string name="search_hint_local">চ্যানেল খুঁজুন…</string>
+    <string name="search_hint_global">চ্যানেল বা দেশ খুঁজুন…</string>
+    <string name="all_countries">সব দেশ</string>
+    <string name="continue_watching">চালিয়ে যান</string>
+    <string name="more_options">আরও</string>
+    <string name="refresh_now">এখনই রিফ্রেশ করুন</string>
+    <string name="recovery_mode">বিচ্ছিন্ন চ্যানেল দেখুন</string>
+    <string name="exit_recovery">সচল চ্যানেলে ফিরুন</string>
+    <string name="custom_sources">কাস্টম প্লেলিস্ট (M3U)</string>
+    <string name="clear_recents">সাম্প্রতিক তালিকা মুছুন</string>
+    <string name="multiview_title">মাল্টি-ভিউ</string>
+    <string name="live_badge">LIVE</string>
+    <string name="rec_badge">REC</string>
+    <string name="player_settings">প্লেয়ার সেটিংস</string>
+    <string name="channels_drawer">চ্যানেল তালিকা</string>
+    <string name="country_picker_title">দেশ নির্বাচন করুন</string>
+    <string name="country_search_hint">দেশের নাম বা কোড লিখুন…</string>
+</resources>
