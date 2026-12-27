@@ -11,6 +11,7 @@
   const GUIDE_RECENT = 'সাম্প্রতিক';
   const STORAGE_RECENT = 'tarango_recent_v1';
   const STORAGE_LAST = 'tarango_last_channel_v1';
+  const STORAGE_SMOOTH_MODE = 'tarango_smooth_buffer_v1';
 
   const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
   const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>';
@@ -24,6 +25,7 @@
     if (name.includes('খবর') || name.includes('সংবাদ')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M4 6a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z"/><path d="M8 8h7M8 12h7M8 16h4"/></svg>`;
     if (name.includes('খেলা')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="M8 21h8M12 17v4M6 4h12v5a6 6 0 0 1-12 0V4z"/><path d="M6 6H4a2 2 0 0 0 0 4h2M18 6h2a2 2 0 0 1 0 4h-2"/></svg>`;
     if (name.includes('সিনেমা')) return `<svg viewBox="0 0 24 24" ${stroke}><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9.5h4M17 9.5h4M3 14.5h4M17 14.5h4"/></svg>`;
+    if (name.includes('অ্যানিমে')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="m12 2.5 2.4 5.2 5.6.7-4.2 3.8 1.1 5.6L12 15l-4.9 2.8 1.1-5.6L4 8.4l5.6-.7L12 2.5z"/><circle cx="12" cy="11.5" r="2.2"/></svg>`;
     if (name.includes('সিরিজ') || name.includes('নাটক')) return `<svg viewBox="0 0 24 24" ${stroke}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg>`;
     if (name.includes('বিনোদন')) return `<svg viewBox="0 0 24 24" ${stroke}><path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>`;
     if (name.includes('শিশু') || name.includes('কার্টুন')) return `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg>`;
@@ -123,6 +125,7 @@
   const recTimeEl = document.getElementById('recTime');
   const btnPlayerSettings = document.getElementById('btnPlayerSettings');
   const playerSettingsMenu = document.getElementById('playerSettingsMenu');
+  const bufferModeChips = document.getElementById('bufferModeChips');
   const qualitySection = document.getElementById('qualitySection');
   const qualityChips = document.getElementById('qualityChips');
   const aspectChips = document.getElementById('aspectChips');
@@ -220,6 +223,7 @@
   let gainNode = null;
   let audioSourceAttached = false;
   let aspectMode = 'contain';
+  let smoothBufferMode = true; // Persistent: true = ~20s buffer-free RAM mode, false = low-latency LIVE
   let settingsOpen = false;
   let statsVisible = false;
   let statsTimer = null;
@@ -253,7 +257,101 @@
       const rawL = localStorage.getItem(STORAGE_LAST);
       lastWatchedChannel = rawL ? JSON.parse(rawL) : null;
     } catch (_) { lastWatchedChannel = null; }
+    try {
+      const rawM = localStorage.getItem(STORAGE_SMOOTH_MODE);
+      smoothBufferMode = rawM === null ? true : rawM === 'true';
+    } catch (_) { smoothBufferMode = true; }
+    syncBufferModeUI();
     updateResumePill();
+  }
+
+  function buildHlsConfig(isMultiView = false) {
+    const timing = smoothBufferMode
+      ? {
+          liveSyncDuration: 20,
+          liveMaxLatencyDuration: 36,
+          maxLiveSyncPlaybackRate: 1.02,
+          maxBufferLength: isMultiView ? 26 : 34,
+          maxMaxBufferLength: isMultiView ? 42 : 60,
+          backBufferLength: isMultiView ? 10 : 90,
+        }
+      : {
+          liveSyncDurationCount: 2,
+          liveMaxLatencyDurationCount: 8,
+          maxLiveSyncPlaybackRate: 1.05,
+          maxBufferLength: 14,
+          maxMaxBufferLength: 26,
+          backBufferLength: isMultiView ? 6 : 60,
+        };
+    return Object.assign(
+      {
+        enableWorker: true,
+        lowLatencyMode: false,
+        startLevel: -1,
+        testBandwidth: false,
+        capLevelToPlayerSize: isMultiView,
+        startFragPrefetch: true,
+        maxBufferHole: 0.6,
+        highBufferWatchdogPeriod: 2,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
+        abrEwmaDefaultEstimate: isMultiView ? 1_400_000 : 2_500_000,
+        abrBandWidthFactor: 0.85,
+        abrBandWidthUpFactor: 0.7,
+        abrEwmaFastLive: 3.0,
+        abrEwmaSlowLive: 9.0,
+        manifestLoadingTimeOut: 12000,
+        levelLoadingTimeOut: 12000,
+        fragLoadingTimeOut: 18000,
+        manifestLoadingMaxRetry: 3,
+        levelLoadingMaxRetry: 4,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 600,
+      },
+      timing
+    );
+  }
+
+  function syncBufferModeUI() {
+    lastLiveEdgeText = '';
+    btnLiveEdge.setAttribute('aria-pressed', String(smoothBufferMode));
+    const tip = smoothBufferMode
+      ? 'স্মুথ মোড (~২০s বাফার-ফ্রি) · লাইভে যেতে ক্লিক করুন (D)'
+      : 'লাইভ মোড (রিয়েল-টাইম) · স্মুথ বাফারে যেতে ক্লিক করুন (D)';
+    btnLiveEdge.title = tip;
+    btnLiveEdge.setAttribute('aria-label', tip);
+    setLiveEdgeUI(0);
+    if (bufferModeChips) {
+      for (const btn of bufferModeChips.querySelectorAll('.ps-chip')) {
+        const active = (btn.dataset.buffer === 'smooth') === smoothBufferMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
+  }
+
+  function setSmoothBufferMode(enabled, opts = {}) {
+    const next = !!enabled;
+    const changed = next !== smoothBufferMode;
+    smoothBufferMode = next;
+    try {
+      localStorage.setItem(STORAGE_SMOOTH_MODE, String(smoothBufferMode));
+    } catch (_) {}
+    syncBufferModeUI();
+    if (opts.notify !== false) {
+      showToast(
+        smoothBufferMode
+          ? 'স্মুথ মোড চালু (~২০s বাফার-ফ্রি)'
+          : 'লাইভ মোড চালু (রিয়েল-টাইম)'
+      );
+    }
+    if (changed && opts.reload !== false && playing && currentChannel) {
+      startChannelStream(currentChannel, ++playToken, { isReconnect: true, fresh: false });
+    }
+  }
+
+  function toggleSmoothBufferMode() {
+    setSmoothBufferMode(!smoothBufferMode, { notify: true, reload: true });
   }
 
   function recordWatchedChannel(ch, isGlob) {
@@ -1479,37 +1577,8 @@
       let lastMediaRecoveryAt = 0;
       let netRecoveryCount = 0;
 
-      // Aligned with Rust pre-warmer (FAST_START_MAX_BPS = 2_500_000, capLevelToPlayerSize: false)
-      // + generous timeouts for 10–19s IPTV live segments + 90s back-buffer for timeshift rewind.
-      hls = new window.Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startLevel: -1,
-        testBandwidth: false,
-        capLevelToPlayerSize: false,
-        startFragPrefetch: true,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 10,
-        maxBufferLength: 22,
-        maxMaxBufferLength: 45,
-        backBufferLength: 90,
-        maxBufferHole: 0.6,
-        highBufferWatchdogPeriod: 2,
-        nudgeOffset: 0.2,
-        nudgeMaxRetry: 8,
-        abrEwmaDefaultEstimate: 2_500_000,
-        abrBandWidthFactor: 0.85,
-        abrBandWidthUpFactor: 0.7,
-        abrEwmaFastLive: 3.0,
-        abrEwmaSlowLive: 9.0,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 18000,
-        manifestLoadingMaxRetry: 3,
-        levelLoadingMaxRetry: 4,
-        fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 600,
-      });
+      // Aligned with Rust pre-warmer (FAST_START_MAX_BPS = 2_500_000) + persistent Smooth (~20s) / Live mode
+      hls = new window.Hls(buildHlsConfig(false));
 
       hls.on(window.Hls.Events.ERROR, (_ev, data) => {
         if (token !== playToken || !playing) return;
@@ -1700,11 +1769,14 @@
 
   let lastLiveEdgeText = '';
   function setLiveEdgeUI(behindSec) {
-    const isBehind = behindSec > 12;
-    const text = isBehind ? `-${Math.round(behindSec)}s · LIVE` : 'LIVE';
+    const threshold = smoothBufferMode ? 34 : 14;
+    const isBehind = behindSec > threshold;
+    const baseLabel = smoothBufferMode ? 'স্মুথ ~২০s' : 'LIVE';
+    const text = isBehind ? `-${Math.round(behindSec)}s · ${baseLabel}` : baseLabel;
     if (text === lastLiveEdgeText) return;
     lastLiveEdgeText = text;
-    btnLiveEdge.classList.toggle('is-live', !isBehind);
+    btnLiveEdge.classList.toggle('is-smooth', smoothBufferMode && !isBehind);
+    btnLiveEdge.classList.toggle('is-live', !smoothBufferMode && !isBehind);
     btnLiveEdge.classList.toggle('behind', isBehind);
     liveEdgeLabel.textContent = text;
   }
@@ -1916,7 +1988,8 @@
         bufAhead = Math.max(0, buf.end(buf.length - 1) - playerVideo.currentTime);
       }
       const resStr = w && h ? `${w}×${h}` : '…';
-      statsHud.textContent = `${resStr} · ${fpsStr}${bwStr}\nবাফার ${bufAhead.toFixed(1)}s · শব্দ ${playerVideo.muted ? 0 : volumePct}%`;
+      const modeTag = smoothBufferMode ? 'স্মুথ (~২০s)' : 'লাইভ';
+      statsHud.textContent = `${modeTag} · ${resStr} · ${fpsStr}${bwStr}\nবাফার ${bufAhead.toFixed(1)}s · শব্দ ${playerVideo.muted ? 0 : volumePct}%`;
     };
     updateStats();
     clearInterval(statsTimer);
@@ -2187,23 +2260,7 @@
       let mvMediaRec = 0;
       let mvLastRecAt = 0;
       let mvNetRec = 0;
-      const inst = new window.Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startLevel: -1,
-        testBandwidth: false,
-        capLevelToPlayerSize: true,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 10,
-        maxBufferLength: 16,
-        maxMaxBufferLength: 28,
-        backBufferLength: 6,
-        maxBufferHole: 0.6,
-        abrEwmaDefaultEstimate: 1_400_000,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 18000,
-      });
+      const inst = new window.Hls(buildHlsConfig(true));
       inst.on(window.Hls.Events.ERROR, (_e, data) => {
         if (!data.fatal || !mvActive || slot.hls !== inst) return;
         const code = data.response ? Number(data.response.code) : 0;
@@ -2588,7 +2645,7 @@
   playerVideo.addEventListener('dblclick', toggleFullscreen);
   btnBack.addEventListener('click', () => closePlayer(true));
   btnPlayerFav.addEventListener('click', toggleCurrentPlayerFavorite);
-  btnLiveEdge.addEventListener('click', jumpToLiveEdge);
+  btnLiveEdge.addEventListener('click', toggleSmoothBufferMode);
   btnRewind10.addEventListener('click', rewindTenSeconds);
   btnPrevCh.addEventListener('click', prevChannel);
   btnNextCh.addEventListener('click', nextChannel);
@@ -2623,6 +2680,12 @@
     e.stopPropagation();
     toggleSettingsMenu();
   });
+  if (bufferModeChips) {
+    bufferModeChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('.ps-chip');
+      if (btn) setSmoothBufferMode(btn.dataset.buffer === 'smooth', { notify: true, reload: true });
+    });
+  }
   aspectChips.addEventListener('click', (e) => {
     const btn = e.target.closest('.ps-chip');
     if (btn) setAspectMode(btn.dataset.aspect, true);
@@ -2809,6 +2872,9 @@
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         jumpToLiveEdge();
+      } else if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        toggleSmoothBufferMode();
       } else if (e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         cycleAspectMode();
@@ -2950,6 +3016,12 @@
     await listen('channels-updated', (event) => {
       if (Boolean(event.payload) === globalMode) {
         refreshStatusOnly();
+      }
+    });
+
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === STORAGE_SMOOTH_MODE && ev.newValue !== null) {
+        setSmoothBufferMode(ev.newValue === 'true', { notify: false, reload: false });
       }
     });
 

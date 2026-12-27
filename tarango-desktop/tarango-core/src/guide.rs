@@ -9,13 +9,14 @@ pub const FAV: &str = "পছন্দের";
 pub const NEWS: &str = "খবর";
 pub const SPORTS: &str = "খেলা";
 pub const MOVIES: &str = "সিনেমা";
+pub const ANIME: &str = "অ্যানিমে";
 pub const KIDS: &str = "শিশু";
 pub const MUSIC: &str = "গান";
 pub const FAITH: &str = "ধর্ম";
 pub const OTHER: &str = "অন্যান্য";
 
-pub const TABS: [&str; 10] = [
-    ALL, BANGLA, FAV, NEWS, SPORTS, MOVIES, KIDS, MUSIC, FAITH, OTHER,
+pub const TABS: [&str; 11] = [
+    ALL, BANGLA, FAV, NEWS, SPORTS, MOVIES, ANIME, KIDS, MUSIC, FAITH, OTHER,
 ];
 
 // Dedicated 17-category Global IPTV taxonomy (discovery-first order)
@@ -31,9 +32,10 @@ pub const G_GENERAL: &str = "সাধারণ টিভি";
 pub const G_REGIONAL: &str = "আঞ্চলিক টিভি";
 pub const G_SHOP: &str = "শপিং";
 
-pub const GLOBAL_TABS: [&str; 17] = [
+pub const GLOBAL_TABS: [&str; 18] = [
     ALL,
     FAV,
+    ANIME,
     G_NEWS_BIZ,
     SPORTS,
     MOVIES,
@@ -118,13 +120,21 @@ fn quality_token_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)\s+(hd|backup|\(\d+p\)|\(bangladesh\))(\s|$)").unwrap())
 }
 
-fn topic_patterns() -> &'static [(Regex, &'static str); 6] {
-    static PATS: OnceLock<[(Regex, &'static str); 6]> = OnceLock::new();
+fn anime_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(anime|animax|aniplus|crunchyroll|funimation|hidive|retrocrush|toonami|naruto|one piece|dragon ball|yu-gi-oh|pok[eé]mon|lupin|inuyasha|bleach|sailor moon|saint seiya|detective conan|digimon|beyblade|gundam|otaku|shonen|ghibli|\bmangas?\b|doraemon|অ্যানিমে)").unwrap()
+    })
+}
+
+fn topic_patterns() -> &'static [(Regex, &'static str); 7] {
+    static PATS: OnceLock<[(Regex, &'static str); 7]> = OnceLock::new();
     PATS.get_or_init(|| {
         [
             (Regex::new(r"news|somoy|ekattor|jamuna|channel 24|independent|abp ananda|ghanta|tv9|খবর|নিউজ").unwrap(), NEWS),
             (Regex::new(r"sport|cricket|football|খেলা").unwrap(), SPORTS),
             (Regex::new(r"movie|cinema|সিনেমা").unwrap(), MOVIES),
+            (Regex::new(r"(?i)(anime|animax|aniplus|crunchyroll|hidive|retrocrush|naruto|one piece|dragon ball|yu-gi-oh|pok[eé]mon|doraemon|\bmangas?\b|অ্যানিমে)").unwrap(), ANIME),
             (Regex::new(r"kid|cartoon|duronto|শিশু").unwrap(), KIDS),
             (Regex::new(r"music|sangeet|গান").unwrap(), MUSIC),
             (Regex::new(r"relig|islam|peace tv|ধর্ম").unwrap(), FAITH),
@@ -391,6 +401,10 @@ pub fn global_topics(name: &str, group: &str) -> Vec<&'static str> {
         }
     };
 
+    if anime_re().is_match(name) || anime_re().is_match(group) {
+        push_unique(&mut topics, ANIME);
+    }
+
     for raw_token in group.split(';') {
         match raw_token.trim().to_lowercase().as_str() {
             "general" | "public" => push_unique(&mut topics, G_GENERAL),
@@ -478,6 +492,13 @@ mod tests {
 
         let doc = Channel::new("Animal Planet (Hungary)", "http://x/5", "Undefined", None);
         assert!(doc.matches_for_mode(G_DOCUMENTARY, true));
+
+        let crunchy = Channel::new("Crunchyroll (720p)", "http://x/6", "Animation", None);
+        assert!(crunchy.matches_for_mode(ANIME, true));
+        assert!(crunchy.matches_for_mode(ANIME, false));
+
+        let not_anime = Channel::new("Mangalmay TV (576p)", "http://x/7", "Religious", None);
+        assert!(!not_anime.matches_for_mode(ANIME, true));
 
         assert_eq!("US", extract_country_from_tvg_id("00sReplay.us@SD"));
         assert_eq!("UK", extract_country_from_tvg_id("BBCNews.gb@HD"));

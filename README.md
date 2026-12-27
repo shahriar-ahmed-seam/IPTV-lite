@@ -49,7 +49,8 @@ All three apps share the same **Stale-While-Revalidate** architecture:
 
 ### 3. Desktop App — Rust + Tauri v2 (Linux & Windows)
 - **High-Speed Parallel Rust Engine (`tarango-core`)**: 24 Local / 32 Global async verification workers, atomic thread-safe cache snapshots, and flicker-free playback.
-- **Global Mode (`G`)**: Dedicated 17-category Global guide, 8 region pills, searchable Country Picker, and independent checking activity logs.
+- **Global Mode (`G`)**: Dedicated **Anime (`অ্যানিমে`)** category + 17 Global categories, 8 region pills, searchable Country Picker, and independent checking activity logs.
+- **Persistent Smooth (`~২০s`) vs Live (`● LIVE`) Mode (`D`)**: Same buffer-free RAM delay mode as the Phone app across Main Player, PiP, and Multi-View — persists across channel switches and restarts.
 - **Multi-View & Picture-in-Picture (`P`)**: Detached Always-on-Top resizable PiP window (`R` to restore), Multi-View split screen, live recording, in-player Favorite (`★` / `H`), and full keyboard shortcuts.
 
 #### Desktop Keyboard Shortcuts
@@ -61,6 +62,7 @@ All three apps share the same **Stale-While-Revalidate** architecture:
 | `P` | Main Player | Open Picture-in-Picture Pop-Up Viewer |
 | `R` | PiP Window | Restore back to Main Player |
 | `H` or `*` | Player & PiP | Toggle Favorite (`★`) |
+| `D` | Player & PiP | Toggle Smooth (`~২০s` buffer-free) / `LIVE` mode |
 | `M` | Player & PiP | Toggle Mute |
 | `G` | Guide | Toggle Local / Global Mode |
 | `↑` / `↓` or `[` / `]` | Player & PiP | Previous / Next channel |

@@ -234,6 +234,7 @@
         <div class="shortcut-row"><span>শেষ দেখা চ্যানেলে ফিরুন</span><kbd>B</kbd></div>
         <div class="shortcut-row"><span>দ্রুত চ্যানেল ড্রয়ার</span><kbd>Tab</kbd></div>
         <div class="shortcut-row"><span>১০ সে. পেছনে / লাইভ</span><span><kbd>J</kbd> <kbd>L</kbd></span></div>
+        <div class="shortcut-row"><span>স্মুথ (~২০s) / লাইভ মোড</span><kbd>D</kbd></div>
         <div class="shortcut-row"><span>ভলিউম (২০০% বুস্ট)</span><span><kbd>←</kbd> <kbd>→</kbd></span></div>
         <div class="shortcut-row"><span>আকৃতি / স্ট্যাটস</span><span><kbd>A</kbd> <kbd>I</kbd></span></div>
         <div class="shortcut-row"><span>রেকর্ড / স্ক্রিনশট</span><span><kbd>R</kbd> <kbd>S</kbd></span></div>
@@ -258,8 +259,16 @@
     <div id="numberEntry" class="player-number hidden"></div>
     <button type="button" id="playerStatus" class="player-status hidden"></button>
 
-    <!-- Compact Player Settings Popover (Quality, Aspect, Sleep Timer, Snapshot, Multi-View, Stats) -->
+    <!-- Compact Player Settings Popover (Buffer Mode, Quality, Aspect, Sleep Timer, Snapshot, Multi-View, Stats) -->
     <div id="playerSettingsMenu" class="player-settings-menu hidden" role="dialog" aria-label="প্লেয়ার সেটিংস">
+      <div class="ps-section">
+        <div class="ps-label">প্লেব্যাক মোড <kbd class="ps-kbd">D</kbd></div>
+        <div id="bufferModeChips" class="ps-chips">
+          <button type="button" class="ps-chip active" data-buffer="smooth" aria-pressed="true">স্মুথ (~২০s)</button>
+          <button type="button" class="ps-chip" data-buffer="live" aria-pressed="false">লাইভ (LIVE)</button>
+        </div>
+      </div>
+
       <div id="qualitySection" class="ps-section hidden">
         <div class="ps-label">কোয়ালিটি</div>
         <div id="qualityChips" class="ps-chips"></div>
@@ -319,9 +328,9 @@
               <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
             </svg>
           </button>
-          <button type="button" id="btnLiveEdge" class="live-edge-btn is-live" title="লাইভে ফিরুন (L)">
+          <button type="button" id="btnLiveEdge" class="live-edge-btn is-smooth" aria-pressed="true" title="স্মুথ (~২০s বাফার-ফ্রি) / লাইভ মোড বদলান (D)">
             <span class="live-edge-dot" aria-hidden="true"></span>
-            <span id="liveEdgeLabel">LIVE</span>
+            <span id="liveEdgeLabel">স্মুথ ~২০s</span>
           </button>
         </div>
 

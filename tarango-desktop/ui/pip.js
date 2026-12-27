@@ -17,9 +17,14 @@
   const btnClose = document.getElementById('btnClose');
   const btnPrev = document.getElementById('btnPrev');
   const btnNext = document.getElementById('btnNext');
+  const btnPipBufferMode = document.getElementById('btnPipBufferMode');
+  const pipModeLabel = document.getElementById('pipModeLabel');
   const btnPlayPause = document.getElementById('btnPlayPause');
   const btnMute = document.getElementById('btnMute');
   const volSlider = document.getElementById('pipVolume');
+
+  const STORAGE_SMOOTH_MODE = 'tarango_smooth_buffer_v1';
+  let smoothBufferMode = true;
 
   let proxyPort = 0;
   let channels = [];
@@ -52,6 +57,89 @@
 
   function bnDigits(n) {
     return String(n).replace(/[0-9]/g, (d) => String.fromCharCode(0x09E6 + Number(d)));
+  }
+
+  function loadSmoothMode() {
+    try {
+      const raw = localStorage.getItem(STORAGE_SMOOTH_MODE);
+      smoothBufferMode = raw === null ? true : raw === 'true';
+    } catch (_) {
+      smoothBufferMode = true;
+    }
+    syncPipBufferModeUI();
+  }
+
+  function syncPipBufferModeUI() {
+    if (!btnPipBufferMode || !pipModeLabel) return;
+    btnPipBufferMode.classList.toggle('is-smooth', smoothBufferMode);
+    btnPipBufferMode.classList.toggle('is-live', !smoothBufferMode);
+    btnPipBufferMode.setAttribute('aria-pressed', String(smoothBufferMode));
+    pipModeLabel.textContent = smoothBufferMode ? '২০s' : 'LIVE';
+    const tip = smoothBufferMode
+      ? 'স্মুথ মোড (~২০s) · লাইভে যেতে ক্লিক করুন (D)'
+      : 'লাইভ মোড · স্মুথ বাফারে যেতে ক্লিক করুন (D)';
+    btnPipBufferMode.title = tip;
+    btnPipBufferMode.setAttribute('aria-label', tip);
+  }
+
+  function setPipSmoothMode(next, reload = true) {
+    const val = !!next;
+    const changed = val !== smoothBufferMode;
+    smoothBufferMode = val;
+    try {
+      localStorage.setItem(STORAGE_SMOOTH_MODE, String(smoothBufferMode));
+    } catch (_) {}
+    syncPipBufferModeUI();
+    if (changed && reload && current) {
+      startStream(current, ++playToken, { isReconnect: true, fresh: false });
+    }
+  }
+
+  function buildPipHlsConfig() {
+    const timing = smoothBufferMode
+      ? {
+          liveSyncDuration: 20,
+          liveMaxLatencyDuration: 36,
+          maxLiveSyncPlaybackRate: 1.02,
+          maxBufferLength: 32,
+          maxMaxBufferLength: 55,
+          backBufferLength: 20,
+        }
+      : {
+          liveSyncDurationCount: 2,
+          liveMaxLatencyDurationCount: 8,
+          maxLiveSyncPlaybackRate: 1.05,
+          maxBufferLength: 14,
+          maxMaxBufferLength: 25,
+          backBufferLength: 10,
+        };
+    return Object.assign(
+      {
+        enableWorker: true,
+        lowLatencyMode: false,
+        startLevel: -1,
+        testBandwidth: false,
+        capLevelToPlayerSize: false,
+        startFragPrefetch: true,
+        maxBufferHole: 0.6,
+        highBufferWatchdogPeriod: 2,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
+        abrEwmaDefaultEstimate: 2_500_000,
+        abrBandWidthFactor: 0.85,
+        abrBandWidthUpFactor: 0.7,
+        abrEwmaFastLive: 3.0,
+        abrEwmaSlowLive: 9.0,
+        manifestLoadingTimeOut: 12000,
+        levelLoadingTimeOut: 12000,
+        fragLoadingTimeOut: 18000,
+        manifestLoadingMaxRetry: 3,
+        levelLoadingMaxRetry: 4,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 600,
+      },
+      timing
+    );
   }
 
   function proxyStreamUrl(url, opts = null) {
@@ -323,35 +411,7 @@
       let lastMediaRecoveryAt = 0;
       let netRecoveryCount = 0;
 
-      hls = new window.Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startLevel: -1,
-        testBandwidth: false,
-        capLevelToPlayerSize: false,
-        startFragPrefetch: true,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 10,
-        maxBufferLength: 22,
-        maxMaxBufferLength: 45,
-        backBufferLength: 10,
-        maxBufferHole: 0.6,
-        highBufferWatchdogPeriod: 2,
-        nudgeOffset: 0.2,
-        nudgeMaxRetry: 8,
-        abrEwmaDefaultEstimate: 2_500_000,
-        abrBandWidthFactor: 0.85,
-        abrBandWidthUpFactor: 0.7,
-        abrEwmaFastLive: 3.0,
-        abrEwmaSlowLive: 9.0,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 18000,
-        manifestLoadingMaxRetry: 3,
-        levelLoadingMaxRetry: 4,
-        fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 600,
-      });
+      hls = new window.Hls(buildPipHlsConfig());
       hls.on(window.Hls.Events.ERROR, (_e, data) => {
         if (token !== playToken || !data.fatal) return;
 
@@ -560,6 +620,9 @@
   });
   btnPrev.addEventListener('click', prevChannel);
   btnNext.addEventListener('click', nextChannel);
+  if (btnPipBufferMode) {
+    btnPipBufferMode.addEventListener('click', () => setPipSmoothMode(!smoothBufferMode, true));
+  }
   btnPlayPause.addEventListener('click', () => {
     if (video.paused) {
       userPaused = false;
@@ -598,6 +661,9 @@
     } else if (e.key === 'h' || e.key === 'H' || e.key === '*') {
       e.preventDefault();
       togglePipFavorite();
+    } else if (e.key === 'd' || e.key === 'D') {
+      e.preventDefault();
+      setPipSmoothMode(!smoothBufferMode, true);
     } else if (e.key === ' ') {
       e.preventDefault();
       if (video.paused) {
@@ -634,6 +700,12 @@
   });
 
   async function init() {
+    loadSmoothMode();
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === STORAGE_SMOOTH_MODE && ev.newValue !== null) {
+        setPipSmoothMode(ev.newValue === 'true', true);
+      }
+    });
     const boot = await invoke('get_pip_bootstrap');
     proxyPort = boot.proxy_port;
     applySession(boot.session);
