@@ -25,13 +25,14 @@ public final class Guide {
     public static final String NEWS = "খবর";
     public static final String SPORTS = "খেলা";
     public static final String MOVIES = "সিনেমা";
+    public static final String ANIME = "অ্যানিমে";
     public static final String KIDS = "শিশু";
     public static final String MUSIC = "গান";
     public static final String FAITH = "ধর্ম";
     public static final String OTHER = "অন্যান্য";
 
     public static final String[] LOCAL_TABS = {
-        ALL, BANGLA, FAV, RECENT, NEWS, SPORTS, MOVIES, KIDS, MUSIC, FAITH, OTHER
+        ALL, BANGLA, FAV, RECENT, NEWS, SPORTS, MOVIES, ANIME, KIDS, MUSIC, FAITH, OTHER
     };
 
     // Dedicated Global IPTV taxonomy (discovery-first order)
@@ -48,7 +49,7 @@ public final class Guide {
     public static final String G_SHOP = "শপিং";
 
     public static final String[] GLOBAL_TABS = {
-        ALL, FAV, RECENT, G_NEWS_BIZ, SPORTS, MOVIES, G_SERIES, G_ENTERTAINMENT,
+        ALL, FAV, RECENT, ANIME, G_NEWS_BIZ, SPORTS, MOVIES, G_SERIES, G_ENTERTAINMENT,
         G_KIDS_ANIM, G_MUSIC, G_DOCUMENTARY, G_EDU_CULTURE, G_LIFESTYLE,
         FAITH, G_GENERAL, G_REGIONAL, G_SHOP, OTHER
     };
@@ -110,10 +111,16 @@ public final class Guide {
         Pattern.compile("\\((2160p|1080p|720p|576p|576i|540p|480p|432p|416p|406p|360p|288p|240p|4K|UHD|FHD|HD|SD)\\)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DISPLAY_NOTE = Pattern.compile("\\[([^\\]]+)\\]");
 
+    private static final Pattern ANIME_PATTERN = Pattern.compile(
+        "(anime|animax|aniplus|crunchyroll|funimation|hidive|retrocrush|toonami|naruto|one piece|dragon ball|yu-gi-oh|pok[eé]mon|lupin|inuyasha|bleach|sailor moon|saint seiya|detective conan|digimon|beyblade|gundam|otaku|shonen|ghibli|\\bmangas?\\b|doraemon|অ্যানিমে)",
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+
     private static final PatternRule[] LOCAL_TOPIC_RULES = {
         new PatternRule("news|somoy|ekattor|jamuna|channel 24|independent|abp ananda|ghanta|tv9|খবর|নিউজ", NEWS),
         new PatternRule("sport|cricket|football|খেলা", SPORTS),
         new PatternRule("movie|cinema|সিনেমা", MOVIES),
+        new PatternRule("(anime|animax|aniplus|crunchyroll|hidive|retrocrush|naruto|one piece|dragon ball|yu-gi-oh|pok[eé]mon|doraemon|\\bmangas?\\b|অ্যানিমে)", ANIME),
         new PatternRule("kid|cartoon|duronto|শিশু", KIDS),
         new PatternRule("music|sangeet|গান", MUSIC),
         new PatternRule("relig|islam|peace tv|ধর্ম", FAITH)
@@ -253,8 +260,16 @@ public final class Guide {
         return OTHER;
     }
 
+    public static boolean isAnime(String name, String group) {
+        if (name != null && ANIME_PATTERN.matcher(name).find()) return true;
+        return group != null && ANIME_PATTERN.matcher(group).find();
+    }
+
     public static List<String> globalTopics(String name, String group) {
-        List<String> topics = new ArrayList<>(2);
+        List<String> topics = new ArrayList<>(3);
+        if (isAnime(name, group)) {
+            topics.add(ANIME);
+        }
         if (group != null && !group.isEmpty()) {
             String[] parts = group.split(";");
             for (String raw : parts) {

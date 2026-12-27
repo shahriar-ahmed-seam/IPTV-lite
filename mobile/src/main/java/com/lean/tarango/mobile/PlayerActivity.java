@@ -9,6 +9,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -57,6 +58,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.BehindLiveWindowException;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
@@ -99,6 +101,10 @@ public final class PlayerActivity extends AppCompatActivity {
 
     private static final long AUTO_HIDE_DELAY_MS = 1500L;
     private static final long STALL_TIMEOUT_MS = 18_000L;
+    private static final String PREFS_NAME = "tarango_player_prefs";
+    private static final String KEY_SMOOTH_BUFFER = "smooth_buffer_mode";
+    private static final long SMOOTH_TARGET_OFFSET_MS = 20_000L;
+    private static final long LIVE_TARGET_OFFSET_MS = 4_000L;
     private static final String ACTION_PIP_CTRL = "com.lean.tarango.mobile.PIP_CTRL";
     private static final String EXTRA_PIP_CMD = "cmd";
     private static final int PIP_PREV = 1;
@@ -126,6 +132,7 @@ public final class PlayerActivity extends AppCompatActivity {
     private boolean screenLocked = false;
     private boolean userPaused = false;
     private boolean showStatsHud = false;
+    private boolean smoothBufferMode = true; // Persistent: true = ~20s buffer-free RAM mode, false = low-latency LIVE
     private int audioBoostPercent = 100; // 100, 150, 200
     private int currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
     private int selectedQualityHeight = 0; // 0 = Auto
@@ -151,8 +158,10 @@ public final class PlayerActivity extends AppCompatActivity {
     private TextView tvRecStatus;
     private ImageButton btnUnlockScreen;
     private TextView tvChannelTitle;
+    private TextView tvLivePill;
     private TextView tvVideoRes;
     private TextView tvSleepBadge;
+    private TextView btnGoLive;
     private ImageButton btnPlayerFav;
     private ImageButton btnPlayPause;
     private ImageButton btnRecord;
@@ -231,12 +240,16 @@ public final class PlayerActivity extends AppCompatActivity {
             return;
         }
 
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        smoothBufferMode = prefs.getBoolean(KEY_SMOOTH_BUFFER, true);
+
         bindViews();
         initPlayer();
         setupDrawer();
         setupButtons();
         setupGestures();
         registerPipReceiver();
+        updateLatencyModeUi();
         enterImmersiveMode();
 
         app.setPlaybackActive(true);
@@ -317,8 +330,10 @@ public final class PlayerActivity extends AppCompatActivity {
         tvRecStatus = findViewById(R.id.tvRecStatus);
         btnUnlockScreen = findViewById(R.id.btnUnlockScreen);
         tvChannelTitle = findViewById(R.id.tvChannelTitle);
+        tvLivePill = findViewById(R.id.tvLivePill);
         tvVideoRes = findViewById(R.id.tvVideoRes);
         tvSleepBadge = findViewById(R.id.tvSleepBadge);
+        btnGoLive = findViewById(R.id.btnGoLive);
         btnPlayerFav = findViewById(R.id.btnPlayerFav);
         btnPlayPause = findViewById(R.id.btnPlayPause);
         btnRecord = findViewById(R.id.btnRecord);
@@ -328,10 +343,23 @@ public final class PlayerActivity extends AppCompatActivity {
     }
 
     private void initPlayer() {
+        releaseEnhancer();
+        if (player != null) {
+            playerView.setPlayer(null);
+            player.release();
+            player = null;
+        }
         trackSelector = new DefaultTrackSelector(this);
-        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_200, 2_500)
-            .build();
+        // Pure RAM buffer (0 MB disk storage).
+        // Smooth mode (~20s target, 35s cap ≈ 8-12 MB RAM) absorbs Wi-Fi/CDN hiccups cleanly;
+        // Live mode (6s-15s cap) stays tight on the real-time broadcast edge for live sports.
+        DefaultLoadControl loadControl = smoothBufferMode
+            ? new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(20_000, 35_000, 1_500, 4_000)
+                .build()
+            : new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(6_000, 15_000, 1_000, 2_000)
+                .build();
 
         player = new ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
@@ -393,6 +421,11 @@ public final class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
                 if (!userPaused) {
+                    if (isBehindLiveWindow(error) && player != null) {
+                        player.seekToDefaultPosition();
+                        player.prepare();
+                        return;
+                    }
                     if (tryAlternateMimeFormat()) {
                         return;
                     }
@@ -446,13 +479,88 @@ public final class PlayerActivity extends AppCompatActivity {
         handler.postDelayed(stallWatchdog, STALL_TIMEOUT_MS);
 
         String playUrl = proxy.buildStreamUrl(upstreamUrl, fresh);
-        MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(playUrl));
+        MediaItem.LiveConfiguration liveCfg = smoothBufferMode
+            ? new MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(SMOOTH_TARGET_OFFSET_MS)
+                .setMinOffsetMs(15_000L)
+                .setMaxOffsetMs(32_000L)
+                .setMinPlaybackSpeed(0.97f)
+                .setMaxPlaybackSpeed(1.02f)
+                .build()
+            : new MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(LIVE_TARGET_OFFSET_MS)
+                .setMinOffsetMs(2_000L)
+                .setMaxOffsetMs(8_000L)
+                .setMinPlaybackSpeed(0.98f)
+                .setMaxPlaybackSpeed(1.04f)
+                .build();
+
+        MediaItem.Builder mb = new MediaItem.Builder()
+            .setUri(Uri.parse(playUrl))
+            .setLiveConfiguration(liveCfg);
         if (activeMimeHint != null) {
             mb.setMimeType(activeMimeHint);
         }
         player.setMediaItem(mb.build());
         player.prepare();
         player.setPlayWhenReady(true);
+    }
+
+    private static boolean isBehindLiveWindow(PlaybackException e) {
+        if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) return true;
+        Throwable cause = e.getCause();
+        while (cause != null) {
+            if (cause instanceof BehindLiveWindowException) return true;
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    private void togglePlaybackLatencyMode() {
+        smoothBufferMode = !smoothBufferMode;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SMOOTH_BUFFER, smoothBufferMode)
+            .apply();
+        updateLatencyModeUi();
+        showOsd(smoothBufferMode
+            ? "🛡 স্মুথ মোড চালু (~২০s বাফার-ফ্রি)"
+            : "● লাইভ মোড চালু (রিয়েল-টাইম)");
+
+        initPlayer();
+        if (!activePlayingUrl.isEmpty()) {
+            loadStreamUrl(activePlayingUrl, false,
+                smoothBufferMode ? "স্মুথ বাফার চালু হচ্ছে…" : "লাইভ মোড চালু হচ্ছে…");
+        }
+        scheduleAutoHide();
+    }
+
+    private void updateLatencyModeUi() {
+        int smoothColor = ContextCompat.getColor(this, R.color.accent_local);
+        int liveColor = ContextCompat.getColor(this, R.color.live_red);
+        if (smoothBufferMode) {
+            if (tvLivePill != null) {
+                tvLivePill.setText("🛡 স্মুথ ~২০s");
+                tvLivePill.setBackgroundResource(R.drawable.bg_pill_local_active);
+                tvLivePill.setTextColor(smoothColor);
+            }
+            if (btnGoLive != null) {
+                btnGoLive.setText("🛡 ২০s");
+                btnGoLive.setBackgroundResource(R.drawable.bg_pill_local_active);
+                btnGoLive.setTextColor(smoothColor);
+            }
+        } else {
+            if (tvLivePill != null) {
+                tvLivePill.setText("● LIVE");
+                tvLivePill.setBackgroundResource(R.drawable.bg_live_pill);
+                tvLivePill.setTextColor(liveColor);
+            }
+            if (btnGoLive != null) {
+                btnGoLive.setText("● LIVE");
+                btnGoLive.setBackgroundResource(R.drawable.bg_live_pill);
+                btnGoLive.setTextColor(liveColor);
+            }
+        }
     }
 
     /** Cycles HLS -> Progressive -> DASH if the server returns a different format than its URL implies. */
@@ -588,7 +696,8 @@ public final class PlayerActivity extends AppCompatActivity {
         findViewById(R.id.btnNextChannel).setOnClickListener(v -> zapChannel(1));
 
         findViewById(R.id.btnRewind10).setOnClickListener(v -> seekRelative(-10_000L));
-        findViewById(R.id.btnGoLive).setOnClickListener(v -> jumpToLiveEdge());
+        btnGoLive.setOnClickListener(v -> togglePlaybackLatencyMode());
+        tvLivePill.setOnClickListener(v -> togglePlaybackLatencyMode());
 
         findViewById(R.id.btnFlipChannel).setOnClickListener(v -> {
             if (previousIndex >= 0 && previousIndex < channels.size() && previousIndex != currentIndex) {
@@ -755,8 +864,10 @@ public final class PlayerActivity extends AppCompatActivity {
             : "বন্ধ";
         String boostLabel = Guide.digits(audioBoostPercent) + "%";
         String statsLabel = showStatsHud ? "চালু" : "বন্ধ";
+        String modeLabel = smoothBufferMode ? "স্মুথ (~২০s বাফার-ফ্রি)" : "লাইভ (রিয়েল-টাইম)";
 
         String[] items = {
+            "প্লেব্যাক মোড: " + modeLabel,
             "ভিডিও কোয়ালিটি: " + qualityLabel,
             "স্ক্রিন অনুপাত (Aspect): " + aspectLabel,
             "অডিও বুস্ট: " + boostLabel,
@@ -768,11 +879,12 @@ public final class PlayerActivity extends AppCompatActivity {
             .setTitle(R.string.player_settings)
             .setItems(items, (d, which) -> {
                 switch (which) {
-                    case 0: showQualityPicker(); break;
-                    case 1: showAspectPicker(); break;
-                    case 2: showAudioBoostPicker(); break;
-                    case 3: showSleepTimerPicker(); break;
-                    case 4:
+                    case 0: togglePlaybackLatencyMode(); break;
+                    case 1: showQualityPicker(); break;
+                    case 2: showAspectPicker(); break;
+                    case 3: showAudioBoostPicker(); break;
+                    case 4: showSleepTimerPicker(); break;
+                    case 5:
                         showStatsHud = !showStatsHud;
                         tvStatsHud.setVisibility(showStatsHud ? View.VISIBLE : View.GONE);
                         scheduleAutoHide();
@@ -1136,10 +1248,12 @@ public final class PlayerActivity extends AppCompatActivity {
             String aCodec = af != null && af.codecs != null ? af.codecs : "--";
             int kbps = vf != null && vf.bitrate > 0 ? (vf.bitrate / 1000) : 0;
             long bufSec = Math.max(0L, (player.getBufferedPosition() - player.getCurrentPosition()) / 1000L);
+            String modeTag = smoothBufferMode ? "SMOOTH (~20s)" : "LIVE";
             tvStatsHud.setText(
-                "VIDEO: " + res + " (" + vCodec + ")\n"
+                "MODE: " + modeTag + " · BUF: " + bufSec + "s\n"
+                + "VIDEO: " + res + " (" + vCodec + ")\n"
                 + "AUDIO: " + aCodec + " · BOOST: " + audioBoostPercent + "%\n"
-                + "BITRATE: " + (kbps > 0 ? (kbps + " kbps") : "HLS ABR") + " · BUF: " + bufSec + "s"
+                + "BITRATE: " + (kbps > 0 ? (kbps + " kbps") : "HLS ABR")
             );
         }
     }

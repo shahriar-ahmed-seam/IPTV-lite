@@ -57,6 +57,20 @@ public class TarangoMobileCoreTest {
         assertEquals("1+1 International", di.cleanTitle);
         assertEquals("1080p", di.quality);
         assertEquals("Not 24/7", di.note);
+
+        // Dedicated Anime category matches real anime channels in both Local & Global
+        Channel crunchy = new Channel("Crunchyroll (720p)", "http://x/a1", "Animation", null, "US");
+        assertTrue(crunchy.matchesForMode(Guide.ANIME, true));
+        assertTrue(crunchy.matchesForMode(Guide.ANIME, false));
+
+        Channel naruto = new Channel("Naruto Shippuden", "http://x/a2", "Animation", null, "US");
+        assertTrue(naruto.matchesForMode(Guide.ANIME, true));
+
+        Channel mangas = new Channel("Mangas (720p)", "http://x/a3", "Animation", null, "FR");
+        assertTrue(mangas.matchesForMode(Guide.ANIME, true));
+
+        Channel notAnime = new Channel("Mangalmay TV (576p)", "http://x/a4", "Religious", null, "IN");
+        assertFalse(notAnime.matchesForMode(Guide.ANIME, true));
     }
 
     @Test

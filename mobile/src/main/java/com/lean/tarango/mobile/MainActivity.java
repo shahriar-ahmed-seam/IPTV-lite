@@ -318,7 +318,7 @@ public final class MainActivity extends AppCompatActivity implements ChannelRepo
             List<ChipItem> catChips = new ArrayList<>();
             for (String t : Guide.GLOBAL_TABS) {
                 int cnt = facets.categoryCounts.containsKey(t) ? facets.categoryCounts.get(t) : 0;
-                if (cnt > 0 || Guide.ALL.equals(t) || Guide.FAV.equals(t) || t.equals(tab)) {
+                if (cnt > 0 || Guide.ALL.equals(t) || Guide.FAV.equals(t) || Guide.ANIME.equals(t) || t.equals(tab)) {
                     catChips.add(new ChipItem(t, t, cnt, t.equals(tab), true));
                 }
             }
@@ -474,7 +474,7 @@ public final class MainActivity extends AppCompatActivity implements ChannelRepo
             menu.getMenu().add(0, 3, 2, getString(R.string.custom_sources));
         }
         menu.getMenu().add(0, 4, 3, getString(R.string.clear_recents));
-        menu.getMenu().add(0, 5, 4, "তরঙ্গ v1.7.0 (Phone)");
+        menu.getMenu().add(0, 5, 4, "তরঙ্গ v1.7.1 (Phone)");
 
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
