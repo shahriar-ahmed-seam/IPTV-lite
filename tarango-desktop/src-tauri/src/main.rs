@@ -26,8 +26,30 @@ fn configure_linux_media_pipeline() {
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    configure_linux_media_pipeline();
+    let args: Vec<String> = std::env::args().collect();
+    let pip_bridge = if args.len() >= 4 && args[1] == "--pip-bridge" {
+        args[2]
+            .parse::<u16>()
+            .ok()
+            .map(|port| (port, args[3].clone()))
+    } else {
+        None
+    };
 
-    tarango_desktop_lib::run();
+    #[cfg(target_os = "linux")]
+    {
+        // Force XWayland ONLY for the detached PiP helper process so GNOME/Wayland
+        // compositors honor `_NET_WM_STATE_ABOVE` (true Always-on-Top above all apps)
+        // while the main Tarango window stays razor-sharp on native Wayland.
+        if pip_bridge.is_some() {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+        configure_linux_media_pipeline();
+    }
+
+    if let Some((port, token)) = pip_bridge {
+        tarango_desktop_lib::run_pip_helper(port, token);
+    } else {
+        tarango_desktop_lib::run();
+    }
 }

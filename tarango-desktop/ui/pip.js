@@ -590,6 +590,13 @@
 
   function applySession(session) {
     if (!session || !session.channels || !session.channels.length) return;
+    if (typeof session.smooth_mode === 'boolean') {
+      smoothBufferMode = session.smooth_mode;
+      try {
+        localStorage.setItem(STORAGE_SMOOTH_MODE, String(smoothBufferMode));
+      } catch (_) {}
+      syncPipBufferModeUI();
+    }
     channels = session.channels;
     index = Math.max(0, Math.min(session.index || 0, channels.length - 1));
     isGlobal = !!session.global;
@@ -647,13 +654,22 @@
   btnPin.addEventListener('click', async () => {
     pinned = !pinned;
     btnPin.classList.toggle('active', pinned);
-    try { await getCurrentWindow().setAlwaysOnTop(pinned); } catch (_) {}
+    try {
+      const win = getCurrentWindow();
+      await win.setAlwaysOnTop(pinned);
+      await win.setVisibleOnAllWorkspaces(pinned).catch(() => {});
+    } catch (_) {}
   });
   btnMinMain.addEventListener('click', () => invoke('minimize_main_window'));
   btnRestore.addEventListener('click', () => {
     cleanupTimers();
     destroyStream(true);
-    invoke('restore_from_pip', { index, volume: video.volume, muted: video.muted });
+    invoke('restore_from_pip', {
+      index,
+      volume: video.volume,
+      muted: video.muted,
+      smoothMode: smoothBufferMode,
+    });
   });
   btnClose.addEventListener('click', () => {
     cleanupTimers();
@@ -699,7 +715,12 @@
       e.preventDefault();
       cleanupTimers();
       destroyStream(true);
-      invoke('restore_from_pip', { index, volume: video.volume, muted: video.muted });
+      invoke('restore_from_pip', {
+        index,
+        volume: video.volume,
+        muted: video.muted,
+        smoothMode: smoothBufferMode,
+      });
     } else if (e.key === 'h' || e.key === 'H' || e.key === '*') {
       e.preventDefault();
       togglePipFavorite();

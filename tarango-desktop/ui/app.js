@@ -1454,6 +1454,7 @@
       global: playIsGlobal,
       volume: Math.min(1, volumePct / 100),
       muted: playerVideo.muted,
+      smooth_mode: smoothBufferMode,
     };
 
     // Stop main player playback smoothly and hand off to detached PiP window
@@ -3115,6 +3116,9 @@
     await listen('pip-restore', (event) => {
       const s = event.payload;
       if (!s || !s.channels || s.channels.length === 0) return;
+      if (typeof s.smooth_mode === 'boolean' && s.smooth_mode !== smoothBufferMode) {
+        setSmoothBufferMode(s.smooth_mode, { notify: false, reload: false });
+      }
       const pct = typeof s.volume === 'number' ? Math.round(s.volume * 100) : 100;
       if (s.muted) {
         volumePct = pct;

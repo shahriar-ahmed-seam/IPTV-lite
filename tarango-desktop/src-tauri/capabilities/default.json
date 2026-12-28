@@ -9,6 +9,7 @@
     "core:window:allow-is-fullscreen",
     "core:window:allow-set-always-on-top",
     "core:window:allow-is-always-on-top",
+    "core:window:allow-set-visible-on-all-workspaces",
     "core:window:allow-set-size",
     "core:window:allow-inner-size",
     "core:window:allow-set-min-size",
